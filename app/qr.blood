@@ -1,0 +1,1188 @@
+namespace app
+
+const QR_RS_SPECS: str = "1,26,19;1,26,16;1,26,13;1,26,9;1,44,34;1,44,28;1,44,22;1,44,16;1,70,55;1,70,44;2,35,17;2,35,13;1,100,80;2,50,32;2,50,24;4,25,9;1,134,108;2,67,43;2,33,15,2,34,16;2,33,11,2,34,12;2,86,68;4,43,27;4,43,19;4,43,15;2,98,78;4,49,31;2,32,14,4,33,15;4,39,13,1,40,14;2,121,97;2,60,38,2,61,39;4,40,18,2,41,19;4,40,14,2,41,15;2,146,116;3,58,36,2,59,37;4,36,16,4,37,17;4,36,12,4,37,13;2,86,68,2,87,69;4,69,43,1,70,44;6,43,19,2,44,20;6,43,15,2,44,16;4,101,81;1,80,50,4,81,51;4,50,22,4,51,23;3,36,12,8,37,13;2,116,92,2,117,93;6,58,36,2,59,37;4,46,20,6,47,21;7,42,14,4,43,15;4,133,107;8,59,37,1,60,38;8,44,20,4,45,21;12,33,11,4,34,12;3,145,115,1,146,116;4,64,40,5,65,41;11,36,16,5,37,17;11,36,12,5,37,13;5,109,87,1,110,88;5,65,41,5,66,42;5,54,24,7,55,25;11,36,12,7,37,13;5,122,98,1,123,99;7,73,45,3,74,46;15,43,19,2,44,20;3,45,15,13,46,16;1,135,107,5,136,108;10,74,46,1,75,47;1,50,22,15,51,23;2,42,14,17,43,15;5,150,120,1,151,121;9,69,43,4,70,44;17,50,22,1,51,23;2,42,14,19,43,15;3,141,113,4,142,114;3,70,44,11,71,45;17,47,21,4,48,22;9,39,13,16,40,14;3,135,107,5,136,108;3,67,41,13,68,42;15,54,24,5,55,25;15,43,15,10,44,16;4,144,116,4,145,117;17,68,42;17,50,22,6,51,23;19,46,16,6,47,17;2,139,111,7,140,112;17,74,46;7,54,24,16,55,25;34,37,13;4,151,121,5,152,122;4,75,47,14,76,48;11,54,24,14,55,25;16,45,15,14,46,16;6,147,117,4,148,118;6,73,45,14,74,46;11,54,24,16,55,25;30,46,16,2,47,17;8,132,106,4,133,107;8,75,47,13,76,48;7,54,24,22,55,25;22,45,15,13,46,16;10,142,114,2,143,115;19,74,46,4,75,47;28,50,22,6,51,23;33,46,16,4,47,17;8,152,122,4,153,123;22,73,45,3,74,46;8,53,23,26,54,24;12,45,15,28,46,16;3,147,117,10,148,118;3,73,45,23,74,46;4,54,24,31,55,25;11,45,15,31,46,16;7,146,116,7,147,117;21,73,45,7,74,46;1,53,23,37,54,24;19,45,15,26,46,16;5,145,115,10,146,116;19,75,47,10,76,48;15,54,24,25,55,25;23,45,15,25,46,16;13,145,115,3,146,116;2,74,46,29,75,47;42,54,24,1,55,25;23,45,15,28,46,16;17,145,115;10,74,46,23,75,47;10,54,24,35,55,25;19,45,15,35,46,16;17,145,115,1,146,116;14,74,46,21,75,47;29,54,24,19,55,25;11,45,15,46,46,16;13,145,115,6,146,116;14,74,46,23,75,47;44,54,24,7,55,25;59,46,16,1,47,17;12,151,121,7,152,122;12,75,47,26,76,48;39,54,24,14,55,25;22,45,15,41,46,16;6,151,121,14,152,122;6,75,47,34,76,48;46,54,24,10,55,25;2,45,15,64,46,16;17,152,122,4,153,123;29,74,46,14,75,47;49,54,24,10,55,25;24,45,15,46,46,16;4,152,122,18,153,123;13,74,46,32,75,47;48,54,24,14,55,25;42,45,15,32,46,16;20,147,117,4,148,118;40,75,47,7,76,48;43,54,24,22,55,25;10,45,15,67,46,16;19,148,118,6,149,119;18,75,47,31,76,48;34,54,24,34,55,25;20,45,15,61,46,16"
+const QR_PATTERN_POSITIONS: str = ";6,18;6,22;6,26;6,30;6,34;6,22,38;6,24,42;6,26,46;6,28,50;6,30,54;6,32,58;6,34,62;6,26,46,66;6,26,48,70;6,26,50,74;6,30,54,78;6,30,56,82;6,30,58,86;6,34,62,90;6,28,50,72,94;6,26,50,74,98;6,30,54,78,102;6,28,54,80,106;6,32,58,84,110;6,30,58,86,114;6,34,62,90,118;6,26,50,74,98,122;6,30,54,78,102,126;6,26,52,78,104,130;6,30,56,82,108,134;6,34,60,86,112,138;6,30,58,86,114,142;6,34,62,90,118,146;6,30,54,78,102,126,150;6,24,50,76,102,128,154;6,28,54,80,106,132,158;6,32,58,84,110,136,162;6,26,54,82,110,138,166;6,30,58,86,114,142,170"
+const QR_ALNUM: str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:"
+
+struct FinderCand {
+    x: f64,
+    y: f64,
+    m: f64,
+}
+
+struct FinderCluster {
+    sx: f64,
+    sy: f64,
+    sm: f64,
+    count: u64,
+}
+
+struct FinderTriple {
+    tlx: f64,
+    tly: f64,
+    trx: f64,
+    try_y: f64,
+    blx: f64,
+    bly: f64,
+    m: f64,
+}
+
+struct Gf {
+    exp: Vec<u8>,
+    log: Vec<u8>,
+}
+
+/// Decodes a QR code image (PNG, JPEG, GIF, WebP, BMP, TIFF, QOI, PPM, TGA)
+/// completely offline and returns its text payload.
+pub fn decode_qr_image(bytes: [u8]) -> str fails { AppError } {
+    let img: image.Image = try {
+        image.decode(bytes, image.Caps.default())?
+    } catch {
+        _ => fail AppError { message: "cannot decode image file" }
+    }
+    if img.w == 0u32 || img.h == 0u32 {
+        fail AppError { message: "image is empty" }
+    }
+    let w: u64 = img.w.to_u64()
+    let h: u64 = img.h.to_u64()
+    let dark: Vec<u8> = binarize_image(img, w, h)
+    let text: str = try {
+        decode_qr_bits(dark.clone(), w, h)?
+    } catch {
+        AppError { .. } => {
+            let inverted: Vec<u8> = []
+            for i in 0..dark.len() {
+                inverted.push(dark[i] ^ 1u8)
+            }
+            decode_qr_bits(inverted, w, h)?
+        },
+    }
+    text
+}
+
+priv fn binarize_image(img: image.Image, w: u64, h: u64) -> Vec<u8> {
+    let count: u64 = w * h
+    let gray: Vec<u8> = Vec.filled(count, 0u8)
+    let hist: [u64; 256] = [0u64; 256]
+    for y in 0..h {
+        for x in 0..w {
+            let p: u64 = (y * w + x) * 4u64
+            let r: u64 = img.pixels[p].to_u64()
+            let g: u64 = img.pixels[p + 1u64].to_u64()
+            let b: u64 = img.pixels[p + 2u64].to_u64()
+            let a: u64 = img.pixels[p + 3u64].to_u64()
+            let cr: u64 = (r * a + 255u64 * (255u64 - a) + 127u64) / 255u64
+            let cg: u64 = (g * a + 255u64 * (255u64 - a) + 127u64) / 255u64
+            let cb: u64 = (b * a + 255u64 * (255u64 - a) + 127u64) / 255u64
+            let lum: u64 = (299u64 * cr + 587u64 * cg + 114u64 * cb + 500u64) / 1000u64
+            gray[y * w + x] = lum.to_u8()
+            hist[lum] += 1u64
+        }
+    }
+    let threshold: u64 = otsu_threshold(hist, count)
+    let bits: Vec<u8> = Vec.filled(count, 0u8)
+    for i in 0..count {
+        bits[i] = if gray[i].to_u64() <= threshold { 1u8 } else { 0u8 }
+    }
+    bits
+}
+
+priv fn otsu_threshold(hist: [u64; 256], total: u64) -> u64 {
+    let sum_all: f64 = 0.0
+    for i in 0..256u64 {
+        sum_all += i.to_f64() * hist[i].to_f64()
+    }
+    let w_b: u64 = 0u64
+    let sum_b: f64 = 0.0
+    let best_var: f64 = -1.0
+    let best: u64 = 127u64
+    for t in 0..256u64 {
+        w_b += hist[t]
+        if w_b == 0u64 {
+            {}
+        } else {
+            let w_f: u64 = total - w_b
+            if w_f == 0u64 {
+                break
+            }
+            sum_b += t.to_f64() * hist[t].to_f64()
+            let m_b: f64 = sum_b / w_b.to_f64()
+            let m_f: f64 = (sum_all - sum_b) / w_f.to_f64()
+            let diff: f64 = m_b - m_f
+            let var: f64 = w_b.to_f64() * w_f.to_f64() * diff * diff
+            if var > best_var {
+                best_var = var
+                best = t
+            }
+        }
+    }
+    best
+}
+
+priv fn finder_ratio_ok(r0: f64, r1: f64, r2: f64, r3: f64, r4: f64) -> bool {
+    let total: f64 = r0 + r1 + r2 + r3 + r4
+    if total < 7.0 {
+        return false
+    }
+    let m: f64 = total / 7.0
+    let tol_out: f64 = std.f64.max(1.0, m * 0.8)
+    let tol_center: f64 = std.f64.max(1.5, m * 1.5)
+    std.f64.abs(r0 - m) <= tol_out
+        && std.f64.abs(r1 - m) <= tol_out
+        && std.f64.abs(r2 - 3.0 * m) <= tol_center
+        && std.f64.abs(r3 - m) <= tol_out
+        && std.f64.abs(r4 - m) <= tol_out
+}
+
+priv fn pixel_dark(bits: [u8], w: u64, h: u64, x: i64, y: i64) -> bool {
+    if x < 0i64 || y < 0i64 || x >= w.to_i64() || y >= h.to_i64() {
+        return false
+    }
+    bits[y.to_u64() * w + x.to_u64()] == 1u8
+}
+
+priv fn verify_vertical(bits: [u8], w: u64, h: u64, cx: f64, cy: f64) -> bool {
+    let xi: u64 = std.f64.to_u64(std.f64.round(cx))
+    let yi: i64 = std.f64.to_i64(std.f64.round(cy))
+    if xi >= w || yi < 0i64 || yi >= h.to_i64() {
+        return false
+    }
+    let x: i64 = xi.to_i64()
+    if !pixel_dark(bits, w, h, x, yi) {
+        return false
+    }
+    let up_center: u64 = 0u64
+    let y: i64 = yi
+    loop {
+        if !pixel_dark(bits, w, h, x, y) {
+            break
+        }
+        up_center += 1u64
+        y -= 1i64
+    }
+    let up_light: u64 = 0u64
+    loop {
+        if pixel_dark(bits, w, h, x, y) {
+            break
+        }
+        if y < 0i64 {
+            break
+        }
+        up_light += 1u64
+        y -= 1i64
+    }
+    let up_outer: u64 = 0u64
+    loop {
+        if !pixel_dark(bits, w, h, x, y) {
+            break
+        }
+        up_outer += 1u64
+        y -= 1i64
+    }
+    let down_center: u64 = 0u64
+    let yd: i64 = yi + 1i64
+    loop {
+        if !pixel_dark(bits, w, h, x, yd) {
+            break
+        }
+        down_center += 1u64
+        yd += 1i64
+    }
+    let down_light: u64 = 0u64
+    loop {
+        if pixel_dark(bits, w, h, x, yd) {
+            break
+        }
+        if yd >= h.to_i64() {
+            break
+        }
+        down_light += 1u64
+        yd += 1i64
+    }
+    let down_outer: u64 = 0u64
+    loop {
+        if !pixel_dark(bits, w, h, x, yd) {
+            break
+        }
+        down_outer += 1u64
+        yd += 1i64
+    }
+    let center: u64 = up_center + down_center
+    finder_ratio_ok(
+        up_outer.to_f64(),
+        up_light.to_f64(),
+        center.to_f64(),
+        down_light.to_f64(),
+        down_outer.to_f64(),
+    )
+}
+
+priv fn add_cluster(mut clusters: Vec<FinderCluster>, cx: f64, cy: f64, m: f64) {
+    for i in 0..clusters.len() {
+        let c: FinderCluster = clusters[i].clone()
+        let ax: f64 = c.sx / c.count.to_f64()
+        let ay: f64 = c.sy / c.count.to_f64()
+        let am: f64 = c.sm / c.count.to_f64()
+        let tol: f64 = std.f64.max(2.5, m * 4.0)
+        if std.f64.abs(ax - cx) <= tol && std.f64.abs(ay - cy) <= tol && std.f64.abs(am - m) <= std.f64.max(1.0, m * 0.6) {
+            clusters[i] = FinderCluster {
+                sx: c.sx + cx,
+                sy: c.sy + cy,
+                sm: c.sm + m,
+                count: c.count + 1u64,
+            }
+            return
+        }
+    }
+    clusters.push(FinderCluster { sx: cx, sy: cy, sm: m, count: 1u64 })
+}
+
+priv fn find_finders(bits: [u8], w: u64, h: u64) -> Vec<FinderCluster> {
+    let clusters: Vec<FinderCluster> = []
+    for y in 0..h {
+        let runs: Vec<u64> = []
+        let starts: Vec<u64> = []
+        let colors: Vec<u8> = []
+        let x: u64 = 0u64
+        loop {
+            if x >= w {
+                break
+            }
+            let color: u8 = bits[y * w + x]
+            let start: u64 = x
+            loop {
+                if x >= w {
+                    break
+                }
+                if bits[y * w + x] != color {
+                    break
+                }
+                x += 1u64
+            }
+            runs.push(x - start)
+            starts.push(start)
+            colors.push(color)
+        }
+        if runs.len() >= 5u64 {
+            for idx in 4u64..runs.len() {
+                if colors[idx - 4u64] == 1u8
+                    && colors[idx - 3u64] == 0u8
+                    && colors[idx - 2u64] == 1u8
+                    && colors[idx - 1u64] == 0u8
+                    && colors[idx] == 1u8 {
+                    let r0: f64 = runs[idx - 4u64].to_f64()
+                    let r1: f64 = runs[idx - 3u64].to_f64()
+                    let r2: f64 = runs[idx - 2u64].to_f64()
+                    let r3: f64 = runs[idx - 1u64].to_f64()
+                    let r4: f64 = runs[idx].to_f64()
+                    if finder_ratio_ok(r0, r1, r2, r3, r4) {
+                        let m: f64 = (r0 + r1 + r2 + r3 + r4) / 7.0
+                        let cx: f64 = starts[idx - 2u64].to_f64() + r2 * 0.5
+                        let cy: f64 = y.to_f64() + 0.5
+                        if verify_vertical(bits, w, h, cx, cy) {
+                            add_cluster(mut clusters, cx, cy, m)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    clusters
+}
+
+priv fn dist(ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
+    let dx: f64 = ax - bx
+    let dy: f64 = ay - by
+    std.f64.sqrt(dx * dx + dy * dy)
+}
+
+
+priv fn verify_finder_pattern(bits: [u8], w: u64, h: u64, cx: f64, cy: f64, m: f64) -> bool {
+    if m < 0.7 {
+        return false
+    }
+    let mismatches: u64 = 0u64
+    for r in 0..7u64 {
+        for c in 0..7u64 {
+            let px: f64 = cx + (c.to_f64() - 3.0) * m
+            let py: f64 = cy + (r.to_f64() - 3.0) * m
+            let ix: i64 = std.f64.to_i64(std.f64.floor(px + 0.5))
+            let iy: i64 = std.f64.to_i64(std.f64.floor(py + 0.5))
+            if ix < 0i64 || iy < 0i64 || ix >= w.to_i64() || iy >= h.to_i64() {
+                return false
+            }
+            let dark: bool = bits[iy.to_u64() * w + ix.to_u64()] == 1u8
+            let border: bool = r == 0u64 || r == 6u64 || c == 0u64 || c == 6u64
+            let core: bool = r >= 2u64 && r <= 4u64 && c >= 2u64 && c <= 4u64
+            let expected: bool = border || core
+            if dark != expected {
+                mismatches += 1u64
+                if mismatches > 2u64 {
+                    return false
+                }
+            }
+        }
+    }
+    true
+}
+
+priv fn choose_triple(clusters: Vec<FinderCluster>) -> Option<FinderTriple> {
+    let pts: Vec<FinderCand> = []
+    for i in 0..clusters.len() {
+        let c: FinderCluster = clusters[i].clone()
+        if c.count > 0u64 {
+            pts.push(FinderCand {
+                x: c.sx / c.count.to_f64(),
+                y: c.sy / c.count.to_f64(),
+                m: c.sm / c.count.to_f64(),
+            })
+        }
+    }
+    if pts.len() < 3u64 {
+        return .None
+    }
+    let found: bool = false
+    let best: FinderTriple = FinderTriple { tlx: 0.0, tly: 0.0, trx: 0.0, try_y: 0.0, blx: 0.0, bly: 0.0, m: 1.0 }
+    let best_score: f64 = 0.0
+    for i in 0..pts.len() {
+        for j in i + 1u64..pts.len() {
+            for k in j + 1u64..pts.len() {
+                let p0: FinderCand = pts[i].clone()
+                let p1: FinderCand = pts[j].clone()
+                let p2: FinderCand = pts[k].clone()
+                let d01: f64 = dist(p0.x, p0.y, p1.x, p1.y)
+                let d02: f64 = dist(p0.x, p0.y, p2.x, p2.y)
+                let d12: f64 = dist(p1.x, p1.y, p2.x, p2.y)
+                let maxd: f64 = d01
+                let tl_idx: u64 = 2u64
+                let a_idx: u64 = 0u64
+                let b_idx: u64 = 1u64
+                if d02 > maxd {
+                    maxd = d02
+                    tl_idx = 1u64
+                    a_idx = 0u64
+                    b_idx = 2u64
+                }
+                if d12 > maxd {
+                    maxd = d12
+                    tl_idx = 0u64
+                    a_idx = 1u64
+                    b_idx = 2u64
+                }
+                let tl: FinderCand = pts[tl_idx].clone()
+                let a: FinderCand = pts[a_idx].clone()
+                let bpt: FinderCand = pts[b_idx].clone()
+                let sa: f64 = dist(tl.x, tl.y, a.x, a.y)
+                let sb: f64 = dist(tl.x, tl.y, bpt.x, bpt.y)
+                if sa <= 1.0 || sb <= 1.0 {
+                    continue
+                }
+                let longest: f64 = std.f64.max(sa, sb)
+                let balance: f64 = std.f64.abs(sa - sb) / longest
+                let hyp_ratio: f64 = maxd / longest
+                let mavg: f64 = (tl.m + a.m + bpt.m) / 3.0
+                let mdiff1: f64 = std.f64.abs(tl.m - a.m) / mavg
+                let mdiff2: f64 = std.f64.abs(tl.m - bpt.m) / mavg
+                if balance <= 0.35
+                    && hyp_ratio >= 1.15
+                    && hyp_ratio <= 1.70
+                    && mdiff1 <= 0.5
+                    && mdiff2 <= 0.5 {
+                    let vax: f64 = a.x - tl.x
+                    let vay: f64 = a.y - tl.y
+                    let vbx: f64 = bpt.x - tl.x
+                    let vby: f64 = bpt.y - tl.y
+                    let cross: f64 = vax * vby - vay * vbx
+                    let tr: FinderCand = if cross >= 0.0 { a.clone() } else { bpt.clone() }
+                    let bl: FinderCand = if cross >= 0.0 { bpt.clone() } else { a.clone() }
+                    if maxd > best_score {
+                        best_score = maxd
+                        found = true
+                        best = FinderTriple {
+                            tlx: tl.x,
+                            tly: tl.y,
+                            trx: tr.x,
+                            try_y: tr.y,
+                            blx: bl.x,
+                            bly: bl.y,
+                            m: mavg,
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if found {
+        return .Some(best)
+    }
+    .None
+}
+
+priv fn nearest_version(dim_est: f64) -> u64 {
+    let v: f64 = (dim_est - 21.0) / 4.0
+    let r: f64 = std.f64.round(v)
+    if r < 0.0 {
+        return 1u64
+    }
+    if r > 39.0 {
+        return 40u64
+    }
+    std.f64.to_u64(r) + 1u64
+}
+
+priv fn sample_matrix(bits: [u8], w: u64, h: u64, triple: FinderTriple, version: u64) -> Option<Vec<u8>> {
+    let dim: u64 = 21u64 + 4u64 * (version - 1u64)
+    let denom: f64 = (dim - 7u64).to_f64()
+    let ex_x: f64 = (triple.trx - triple.tlx) / denom
+    let ex_y: f64 = (triple.try_y - triple.tly) / denom
+    let ey_x: f64 = (triple.blx - triple.tlx) / denom
+    let ey_y: f64 = (triple.bly - triple.tly) / denom
+    let mat: Vec<u8> = Vec.filled(dim * dim, 0u8)
+    for r in 0..dim {
+        for c in 0..dim {
+            let ux: f64 = c.to_f64() - 3.0
+            let uy: f64 = r.to_f64() - 3.0
+            let px: f64 = triple.tlx + ux * ex_x + uy * ey_x
+            let py: f64 = triple.tly + ux * ex_y + uy * ey_y
+            let ix: i64 = std.f64.to_i64(std.f64.floor(px + 0.5))
+            let iy: i64 = std.f64.to_i64(std.f64.floor(py + 0.5))
+            if ix < 0i64 || iy < 0i64 || ix >= w.to_i64() || iy >= h.to_i64() {
+                return .None
+            }
+            mat[r * dim + c] = bits[iy.to_u64() * w + ix.to_u64()]
+        }
+    }
+    for c in 8u64..dim - 8u64 {
+        let expected: u8 = if c % 2u64 == 0u64 { 1u8 } else { 0u8 }
+        if mat[6u64 * dim + c] != expected {
+            return .None
+        }
+    }
+    for r in 8u64..dim - 8u64 {
+        let expected: u8 = if r % 2u64 == 0u64 { 1u8 } else { 0u8 }
+        if mat[r * dim + 6u64] != expected {
+            return .None
+        }
+    }
+    .Some(mat)
+}
+
+priv fn decode_qr_bits(bits: Vec<u8>, w: u64, h: u64) -> str fails { AppError } {
+    let raw_clusters: Vec<FinderCluster> = find_finders(bits.view_of(), w, h)
+    let clusters: Vec<FinderCluster> = []
+    for i in 0..raw_clusters.len() {
+        let c: FinderCluster = raw_clusters[i].clone()
+        let cx: f64 = c.sx / c.count.to_f64()
+        let cy: f64 = c.sy / c.count.to_f64()
+        let cm: f64 = c.sm / c.count.to_f64()
+        if verify_finder_pattern(bits.view_of(), w, h, cx, cy, cm) {
+            clusters.push(c)
+        }
+    }
+    let triple: FinderTriple = match choose_triple(clusters) {
+        .Some(t) => t,
+        .None => fail AppError { message: "no QR code found in image" },
+    }
+    let side1: f64 = dist(triple.tlx, triple.tly, triple.trx, triple.try_y)
+    let side2: f64 = dist(triple.tlx, triple.tly, triple.blx, triple.bly)
+    let avg_side: f64 = (side1 + side2) / 2.0
+    let dim_est: f64 = avg_side / triple.m + 7.0
+    let near: u64 = nearest_version(dim_est)
+    let versions: Vec<u64> = [near]
+    if near > 1u64 {
+        versions.push(near - 1u64)
+    }
+    if near < 40u64 {
+        versions.push(near + 1u64)
+    }
+    if near > 2u64 {
+        versions.push(near - 2u64)
+    }
+    if near < 39u64 {
+        versions.push(near + 2u64)
+    }
+    for i in 0..versions.len() {
+        let version: u64 = versions[i]
+        if sample_matrix(bits.view_of(), w, h, triple.clone(), version) is .Some(mat) {
+            let decoded: Result<str, AppError> = try { decode_qr_matrix(mat, version)? }
+            if decoded is .Ok(text) {
+                if text.starts_with("otpauth://") || text.starts_with("otpauth-migration://") {
+                    return text
+                }
+            }
+        }
+    }
+    fail AppError { message: "QR code found but could not be decoded" }
+}
+
+priv fn pattern_positions(version: u64) -> Vec<u64> {
+    let rows: Vec<str> = QR_PATTERN_POSITIONS.split(";")
+    let idx: u64 = version - 1u64
+    let out: Vec<u64> = []
+    if idx < rows.len() {
+        let row: str = rows[idx].clone()
+        if !row.is_empty() {
+            let parts: Vec<str> = row.split(",")
+            for i in 0..parts.len() {
+                let value: u64 = try { std.num.parse_u64(parts[i].clone())? } catch { _ => 0u64 }
+                out.push(value)
+            }
+        }
+    }
+    out
+}
+
+priv fn mark_rect(mut func: Vec<u8>, dim: u64, r0: u64, r1: u64, c0: u64, c1: u64) {
+    for r in r0..r1 {
+        for c in c0..c1 {
+            if r < dim && c < dim {
+                func[r * dim + c] = 1u8
+            }
+        }
+    }
+}
+
+priv fn build_function_mask(dim: u64, version: u64) -> Vec<u8> {
+    let func: Vec<u8> = Vec.filled(dim * dim, 0u8)
+    mark_rect(mut func, dim, 0u64, 9u64, 0u64, 9u64)
+    mark_rect(mut func, dim, 0u64, 9u64, dim - 8u64, dim)
+    mark_rect(mut func, dim, dim - 8u64, dim, 0u64, 9u64)
+    mark_rect(mut func, dim, 6u64, 7u64, 0u64, dim)
+    mark_rect(mut func, dim, 0u64, dim, 6u64, 7u64)
+    let positions: Vec<u64> = pattern_positions(version)
+    for i in 0..positions.len() {
+        for j in 0..positions.len() {
+            let rr: u64 = positions[i]
+            let cc: u64 = positions[j]
+            let overlaps_finder: bool = (rr <= 8u64 && cc <= 8u64)
+                || (rr <= 8u64 && cc >= dim - 9u64)
+                || (rr >= dim - 9u64 && cc <= 8u64)
+            if !overlaps_finder {
+                mark_rect(mut func, dim, rr - 2u64, rr + 3u64, cc - 2u64, cc + 3u64)
+            }
+        }
+    }
+    if version >= 7u64 {
+        mark_rect(mut func, dim, 0u64, 6u64, dim - 11u64, dim - 8u64)
+        mark_rect(mut func, dim, dim - 11u64, dim - 8u64, 0u64, 6u64)
+    }
+    func
+}
+
+priv fn read_format_vertical(mat: Vec<u8>, dim: u64) -> u64 {
+    let raw: u64 = 0u64
+    for i in 0..15u64 {
+        let row: u64 = if i < 6u64 {
+            i
+        } else if i < 8u64 {
+            i + 1u64
+        } else {
+            dim - 15u64 + i
+        }
+        let bit: u64 = mat[row * dim + 8u64].to_u64()
+        raw = raw | (bit << i)
+    }
+    raw
+}
+
+priv fn read_format_horizontal(mat: Vec<u8>, dim: u64) -> u64 {
+    let raw: u64 = 0u64
+    for i in 0..15u64 {
+        let col: u64 = if i < 8u64 {
+            dim - i - 1u64
+        } else if i < 9u64 {
+            7u64
+        } else {
+            14u64 - i
+        }
+        let bit: u64 = mat[8u64 * dim + col].to_u64()
+        raw = raw | (bit << i)
+    }
+    raw
+}
+
+priv fn highest_bit(x: u64) -> i64 {
+    if x == 0u64 {
+        return -1i64
+    }
+    let i: i64 = 63i64
+    loop {
+        if ((x >> i.to_u64()) & 1u64) == 1u64 {
+            return i
+        }
+        if i == 0i64 {
+            break
+        }
+        i -= 1i64
+    }
+    -1i64
+}
+
+priv fn bch_format(data: u64) -> u64 {
+    let d: u64 = data << 10u64
+    let g: u64 = 0x537u64
+    loop {
+        let top: i64 = highest_bit(d)
+        if top < 10i64 {
+            break
+        }
+        d = d ^ (g << (top - 10i64).to_u64())
+    }
+    ((data << 10u64) | d) ^ 0x5412u64
+}
+
+priv fn mask_bit(mask_idx: u64, r: u64, c: u64) -> bool {
+    if mask_idx == 0u64 {
+        (r + c) % 2u64 == 0u64
+    } else if mask_idx == 1u64 {
+        r % 2u64 == 0u64
+    } else if mask_idx == 2u64 {
+        c % 3u64 == 0u64
+    } else if mask_idx == 3u64 {
+        (r + c) % 3u64 == 0u64
+    } else if mask_idx == 4u64 {
+        (r / 2u64 + c / 3u64) % 2u64 == 0u64
+    } else if mask_idx == 5u64 {
+        ((r * c) % 2u64) + ((r * c) % 3u64) == 0u64
+    } else if mask_idx == 6u64 {
+        (((r * c) % 2u64) + ((r * c) % 3u64)) % 2u64 == 0u64
+    } else {
+        (((r * c) % 3u64) + ((r + c) % 2u64)) % 2u64 == 0u64
+    }
+}
+
+priv fn extract_codewords(mat: Vec<u8>, func: Vec<u8>, dim: u64, mask_idx: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let current: u8 = 0u8
+    let bit_count: u64 = 0u64
+    let col: i64 = dim.to_i64() - 1i64
+    let row: i64 = dim.to_i64() - 1i64
+    let inc: i64 = -1i64
+    loop {
+        if col <= 0i64 {
+            break
+        }
+        let cbase: i64 = if col <= 6i64 { col - 1i64 } else { col }
+        loop {
+            let cols: [i64; 2] = [cbase, cbase - 1i64]
+            for k in 0..2u64 {
+                let c: i64 = cols[k]
+                if c >= 0i64 && row >= 0i64 {
+                    let idx: u64 = row.to_u64() * dim + c.to_u64()
+                    if func[idx] == 0u8 {
+                        let bit: u8 = mat[idx] ^ (if mask_bit(mask_idx, row.to_u64(), c.to_u64()) { 1u8 } else { 0u8 })
+                        current = (current << 1u8) | (bit & 1u8)
+                        bit_count += 1u64
+                        if bit_count == 8u64 {
+                            out.push(current)
+                            current = 0u8
+                            bit_count = 0u64
+                        }
+                    }
+                }
+            }
+            let nr: i64 = row + inc
+            if nr < 0i64 || nr >= dim.to_i64() {
+                inc = -inc
+                break
+            }
+            row = nr
+        }
+        col -= 2i64
+    }
+    out
+}
+
+priv fn rs_spec_for(version: u64, ec_idx: u64) -> str fails { AppError } {
+    let entries: Vec<str> = QR_RS_SPECS.split(";")
+    let idx: u64 = (version - 1u64) * 4u64 + ec_idx
+    if idx >= entries.len() {
+        fail AppError { message: "invalid QR version/ECC combination" }
+    }
+    entries[idx].clone()
+}
+
+priv fn gf_new() -> Gf {
+    let exp: Vec<u8> = Vec.filled(512u64, 0u8)
+    let log: Vec<u8> = Vec.filled(256u64, 0u8)
+    let x: u32 = 1u32
+    for i in 0..255u64 {
+        exp[i] = x.to_u8()
+        log[x.to_u64()] = i.to_u8()
+        x = x << 1u32
+        if (x & 0x100u32) != 0u32 {
+            x = x ^ 0x11du32
+        }
+    }
+    for i in 255u64..512u64 {
+        exp[i] = exp[i - 255u64]
+    }
+    Gf { exp, log }
+}
+
+priv fn gf_mul(gf: Gf, a: u8, b: u8) -> u8 {
+    if a == 0u8 || b == 0u8 {
+        return 0u8
+    }
+    let idx: u64 = gf.log[a.to_u64()].to_u64() + gf.log[b.to_u64()].to_u64()
+    gf.exp[idx]
+}
+
+priv fn gf_div(gf: Gf, a: u8, b: u8) -> u8 {
+    if a == 0u8 {
+        return 0u8
+    }
+    if b == 0u8 {
+        return 0u8
+    }
+    let idx: u64 = gf.log[a.to_u64()].to_u64() + 255u64 - gf.log[b.to_u64()].to_u64()
+    gf.exp[idx]
+}
+
+priv fn gf_inv(gf: Gf, a: u8) -> u8 {
+    gf_div(gf, 1u8, a)
+}
+
+priv fn rs_syndromes(block: Vec<u8>, ec_len: u64, gf: Gf) -> Vec<u8> {
+    let syn: Vec<u8> = []
+    for i in 0..ec_len {
+        let x: u8 = gf.exp[i % 255u64]
+        let val: u8 = 0u8
+        for j in 0..block.len() {
+            val = gf_mul(gf, val, x) ^ block[j]
+        }
+        syn.push(val)
+    }
+    syn
+}
+
+priv fn rs_correct_block(block: Vec<u8>, data_len: u64, gf: Gf) -> Vec<u8> fails { AppError } {
+    let n_total: u64 = block.len()
+    if data_len > n_total {
+        fail AppError { message: "invalid QR block length" }
+    }
+    let ec_len: u64 = n_total - data_len
+    let syn: Vec<u8> = rs_syndromes(block.clone(), ec_len, gf.clone())
+    let has_error: bool = false
+    for i in 0..syn.len() {
+        if syn[i] != 0u8 {
+            has_error = true
+        }
+    }
+    if !has_error {
+        return block.clone()
+    }
+    let c: Vec<u8> = Vec.filled(ec_len + 1u64, 0u8)
+    let bpoly: Vec<u8> = Vec.filled(ec_len + 1u64, 0u8)
+    c[0] = 1u8
+    bpoly[0] = 1u8
+    let l: u64 = 0u64
+    let m: u64 = 1u64
+    let bval: u8 = 1u8
+    for n_idx in 0..ec_len {
+        let d: u8 = syn[n_idx]
+        for i in 1u64..=l {
+            d = d ^ gf_mul(gf.clone(), c[i], syn[n_idx - i])
+        }
+        if d == 0u8 {
+            m += 1u64
+        } else {
+            let temp: Vec<u8> = c.clone()
+            let coef: u8 = gf_div(gf.clone(), d, bval)
+            if m <= ec_len {
+                for i in 0..ec_len - m + 1u64 {
+                    if bpoly[i] != 0u8 {
+                        c[i + m] = c[i + m] ^ gf_mul(gf.clone(), coef, bpoly[i])
+                    }
+                }
+            }
+            if 2u64 * l <= n_idx {
+                l = n_idx + 1u64 - l
+                bpoly = temp
+                bval = d
+                m = 1u64
+            } else {
+                m += 1u64
+            }
+        }
+    }
+    let positions: Vec<u64> = []
+    let xvals: Vec<u8> = []
+    for j in 0..n_total {
+        let exp_idx: u64 = (n_total - 1u64 - j) % 255u64
+        let inv_idx: u64 = if exp_idx == 0u64 { 0u64 } else { 255u64 - exp_idx }
+        let z: u8 = gf.exp[inv_idx]
+        let val: u8 = 0u8
+        let pow: u8 = 1u8
+        for i in 0..=l {
+            val = val ^ gf_mul(gf.clone(), c[i], pow)
+            pow = gf_mul(gf.clone(), pow, z)
+        }
+        if val == 0u8 {
+            positions.push(j)
+            xvals.push(gf.exp[exp_idx])
+        }
+    }
+    if positions.len() != l || l == 0u64 {
+        fail AppError { message: "QR error correction failed" }
+    }
+    let mcount: u64 = positions.len()
+    if mcount > ec_len {
+        fail AppError { message: "QR error correction failed" }
+    }
+    let mat: Vec<u8> = Vec.filled(mcount * mcount, 0u8)
+    let powx: Vec<u8> = Vec.filled(mcount, 1u8)
+    for i in 0..mcount {
+        for k in 0..mcount {
+            mat[i * mcount + k] = powx[k]
+        }
+        for k in 0..mcount {
+            powx[k] = gf_mul(gf.clone(), powx[k], xvals[k])
+        }
+    }
+    let rhs: Vec<u8> = Vec.filled(mcount, 0u8)
+    for i in 0..mcount {
+        rhs[i] = syn[i]
+    }
+    for col_idx in 0..mcount {
+        let pivot: i64 = -1i64
+        for r in col_idx..mcount {
+            if mat[r * mcount + col_idx] != 0u8 {
+                pivot = r.to_i64()
+                break
+            }
+        }
+        if pivot < 0i64 {
+            fail AppError { message: "QR error correction failed" }
+        }
+        let pr: u64 = pivot.to_u64()
+        if pr != col_idx {
+            for cc in 0..mcount {
+                let a: u8 = mat[col_idx * mcount + cc]
+                let b: u8 = mat[pr * mcount + cc]
+                mat[col_idx * mcount + cc] = b
+                mat[pr * mcount + cc] = a
+            }
+            let tr: u8 = rhs[col_idx]
+            rhs[col_idx] = rhs[pr]
+            rhs[pr] = tr
+        }
+        let inv: u8 = gf_inv(gf.clone(), mat[col_idx * mcount + col_idx])
+        for cc in 0..mcount {
+            mat[col_idx * mcount + cc] = gf_mul(gf.clone(), mat[col_idx * mcount + cc], inv)
+        }
+        rhs[col_idx] = gf_mul(gf.clone(), rhs[col_idx], inv)
+        for r in 0..mcount {
+            if r != col_idx {
+                let factor: u8 = mat[r * mcount + col_idx]
+                if factor != 0u8 {
+                    for cc in 0..mcount {
+                        mat[r * mcount + cc] = mat[r * mcount + cc] ^ gf_mul(gf.clone(), factor, mat[col_idx * mcount + cc])
+                    }
+                    rhs[r] = rhs[r] ^ gf_mul(gf.clone(), factor, rhs[col_idx])
+                }
+            }
+        }
+    }
+    let corrected: Vec<u8> = block.clone()
+    for k in 0..mcount {
+        let pos: u64 = positions[k]
+        corrected[pos] = corrected[pos] ^ rhs[k]
+    }
+    let check: Vec<u8> = rs_syndromes(corrected.clone(), ec_len, gf.clone())
+    for i in 0..check.len() {
+        if check[i] != 0u8 {
+            fail AppError { message: "QR error correction failed" }
+        }
+    }
+    corrected
+}
+
+priv fn decode_codewords(codewords: Vec<u8>, version: u64, ec_idx: u64) -> Vec<u8> fails { AppError } {
+    let spec: str = rs_spec_for(version, ec_idx)?
+    let nums: Vec<str> = spec.split(",")
+    let vals: Vec<u64> = []
+    for i in 0..nums.len() {
+        let v: u64 = try { std.num.parse_u64(nums[i].clone())? } catch { _ => fail AppError { message: "invalid QR block table" } }
+        vals.push(v)
+    }
+    if vals.len() < 3u64 || vals.len() % 3u64 != 0u64 {
+        fail AppError { message: "invalid QR block table" }
+    }
+    let data_lens: Vec<u64> = []
+    let total_lens: Vec<u64> = []
+    let group_start: u64 = 0u64
+    loop {
+        if group_start >= vals.len() {
+            break
+        }
+        let count: u64 = vals[group_start]
+        let total: u64 = vals[group_start + 1u64]
+        let data: u64 = vals[group_start + 2u64]
+        for _ in 0..count {
+            data_lens.push(data)
+            total_lens.push(total)
+        }
+        group_start += 3u64
+    }
+    let nblocks: u64 = data_lens.len()
+    if nblocks == 0u64 {
+        fail AppError { message: "invalid QR block table" }
+    }
+    let ec_len: u64 = total_lens[0] - data_lens[0]
+    let total_words: u64 = 0u64
+    let max_data: u64 = 0u64
+    for i in 0..nblocks {
+        total_words += total_lens[i]
+        if data_lens[i] > max_data {
+            max_data = data_lens[i]
+        }
+        if total_lens[i] - data_lens[i] != ec_len {
+            fail AppError { message: "invalid QR block table" }
+        }
+    }
+    if codewords.len() < total_words {
+        fail AppError { message: "QR data truncated" }
+    }
+    let blocks: Vec<Vec<u8>> = []
+    for _ in 0..nblocks {
+        let b: Vec<u8> = []
+        blocks.push(b)
+    }
+    let src: u64 = 0u64
+    for i in 0..max_data {
+        for b in 0..nblocks {
+            if i < data_lens[b] {
+                blocks[b].push(codewords[src])
+                src += 1u64
+            }
+        }
+    }
+    for _i in 0..ec_len {
+        for b in 0..nblocks {
+            blocks[b].push(codewords[src])
+            src += 1u64
+        }
+    }
+    let gf: Gf = gf_new()
+    let message: Vec<u8> = []
+    for b in 0..nblocks {
+        let corrected: Vec<u8> = rs_correct_block(blocks[b].clone(), data_lens[b], gf.clone())?
+        for i in 0..data_lens[b] {
+            message.push(corrected[i])
+        }
+    }
+    message
+}
+
+priv fn read_bits(data: [u8], at: u64, n: u64) -> (u64, u64) fails { AppError } {
+    if at + n > data.len() * 8u64 {
+        fail AppError { message: "QR bitstream truncated" }
+    }
+    let val: u64 = 0u64
+    for i in 0..n {
+        let bitpos: u64 = at + i
+        let byte_idx: u64 = bitpos / 8u64
+        let bit_idx: u64 = 7u64 - (bitpos % 8u64)
+        let bit: u64 = (data[byte_idx].to_u64() >> bit_idx) & 1u64
+        val = (val << 1u64) | bit
+    }
+    (val, at + n)
+}
+
+priv fn push_digit3(mut out: Vec<u8>, val: u64) {
+    out.push((48u64 + (val / 100u64) % 10u64).to_u8())
+    out.push((48u64 + (val / 10u64) % 10u64).to_u8())
+    out.push((48u64 + val % 10u64).to_u8())
+}
+
+priv fn push_digit2(mut out: Vec<u8>, val: u64) {
+    out.push((48u64 + (val / 10u64) % 10u64).to_u8())
+    out.push((48u64 + val % 10u64).to_u8())
+}
+
+priv fn count_bits_for(version: u64, mode: u64) -> u64 {
+    if mode == 1u64 {
+        if version <= 9u64 {
+            return 10u64
+        }
+        if version <= 26u64 {
+            return 12u64
+        }
+        return 14u64
+    }
+    if mode == 2u64 {
+        if version <= 9u64 {
+            return 9u64
+        }
+        if version <= 26u64 {
+            return 11u64
+        }
+        return 13u64
+    }
+    if mode == 4u64 {
+        if version <= 9u64 {
+            return 8u64
+        }
+        return 16u64
+    }
+    8u64
+}
+
+priv fn decode_payload_bits(message: Vec<u8>, version: u64) -> str fails { AppError } {
+    let out: Vec<u8> = []
+    let pos: u64 = 0u64
+    let total_bits: u64 = message.len() * 8u64
+    loop {
+        if pos + 4u64 > total_bits {
+            break
+        }
+        let (mode, np): (u64, u64) = read_bits(message.view_of(), pos, 4u64)?
+        pos = np
+        if mode == 0u64 {
+            break
+        }
+        if mode == 1u64 {
+            let (count, np2): (u64, u64) = read_bits(message.view_of(), pos, count_bits_for(version, mode))?
+            pos = np2
+            let left: u64 = count
+            loop {
+                if left >= 3u64 {
+                    let (v, np3): (u64, u64) = read_bits(message.view_of(), pos, 10u64)?
+                    pos = np3
+                    push_digit3(mut out, v)
+                    left -= 3u64
+                } else if left == 2u64 {
+                    let (v, np3): (u64, u64) = read_bits(message.view_of(), pos, 7u64)?
+                    pos = np3
+                    push_digit2(mut out, v)
+                    left -= 2u64
+                } else if left == 1u64 {
+                    let (v, np3): (u64, u64) = read_bits(message.view_of(), pos, 4u64)?
+                    pos = np3
+                    out.push((48u64 + v % 10u64).to_u8())
+                    left -= 1u64
+                } else {
+                    break
+                }
+            }
+        } else if mode == 2u64 {
+            let (count, np2): (u64, u64) = read_bits(message.view_of(), pos, count_bits_for(version, mode))?
+            pos = np2
+            let left: u64 = count
+            loop {
+                if left >= 2u64 {
+                    let (v, np3): (u64, u64) = read_bits(message.view_of(), pos, 11u64)?
+                    pos = np3
+                    let c1: u64 = v / 45u64
+                    let c2: u64 = v % 45u64
+                    if c1 >= 45u64 || c2 >= 45u64 {
+                        fail AppError { message: "invalid QR alphanumeric payload" }
+                    }
+                    out.push(QR_ALNUM.byte(c1))
+                    out.push(QR_ALNUM.byte(c2))
+                    left -= 2u64
+                } else if left == 1u64 {
+                    let (v, np3): (u64, u64) = read_bits(message.view_of(), pos, 6u64)?
+                    pos = np3
+                    if v >= 45u64 {
+                        fail AppError { message: "invalid QR alphanumeric payload" }
+                    }
+                    out.push(QR_ALNUM.byte(v))
+                    left -= 1u64
+                } else {
+                    break
+                }
+            }
+        } else if mode == 4u64 {
+            let (count, np2): (u64, u64) = read_bits(message.view_of(), pos, count_bits_for(version, mode))?
+            pos = np2
+            for _ in 0..count {
+                let (v, np3): (u64, u64) = read_bits(message.view_of(), pos, 8u64)?
+                pos = np3
+                out.push(v.to_u8())
+            }
+        } else if mode == 7u64 {
+            let (b0, np2): (u64, u64) = read_bits(message.view_of(), pos, 8u64)?
+            pos = np2
+            if (b0 & 0x80u64) == 0u64 {
+                {}
+            } else if (b0 & 0xC0u64) == 0x80u64 {
+                let (_x, np3): (u64, u64) = read_bits(message.view_of(), pos, 8u64)?
+                pos = np3
+            } else if (b0 & 0xE0u64) == 0xC0u64 {
+                let (_x, np3): (u64, u64) = read_bits(message.view_of(), pos, 16u64)?
+                pos = np3
+            } else {
+                fail AppError { message: "invalid QR ECI header" }
+            }
+        } else if mode == 3u64 {
+            let (_x, np2): (u64, u64) = read_bits(message.view_of(), pos, 16u64)?
+            pos = np2
+        } else {
+            fail AppError { message: "unsupported QR payload mode" }
+        }
+    }
+    let text: str = try {
+        std.text.from_utf8(out)?
+    } catch {
+        _ => fail AppError { message: "QR payload is not valid UTF-8" }
+    }
+    text
+}
+
+priv fn try_format(mat: Vec<u8>, version: u64, dim: u64, ec_bits: u64, mask_idx: u64) -> str fails { AppError } {
+    let ec_idx: u64 = if ec_bits == 1u64 {
+        0u64
+    } else if ec_bits == 0u64 {
+        1u64
+    } else if ec_bits == 3u64 {
+        2u64
+    } else {
+        3u64
+    }
+    let func: Vec<u8> = build_function_mask(dim, version)
+    let codewords: Vec<u8> = extract_codewords(mat, func, dim, mask_idx)
+    let message: Vec<u8> = decode_codewords(codewords, version, ec_idx)?
+    decode_payload_bits(message, version)?
+}
+
+priv fn decode_qr_matrix(mat: Vec<u8>, version: u64) -> str fails { AppError } {
+    let dim: u64 = 21u64 + 4u64 * (version - 1u64)
+    let raw_v: u64 = read_format_vertical(mat.clone(), dim)
+    let raw_h: u64 = read_format_horizontal(mat.clone(), dim)
+    let mut_raw: [u64; 2] = [raw_v, raw_h]
+    for copy_idx in 0..2u64 {
+        let raw: u64 = mut_raw[copy_idx]
+        for ec_bits in 0..4u64 {
+            for mask_idx in 0..8u64 {
+                if bch_format((ec_bits << 3u64) | mask_idx) == raw {
+                    let decoded: Result<str, AppError> = try { try_format(mat.clone(), version, dim, ec_bits, mask_idx)? }
+                    if decoded is .Ok(text) {
+                        if text.starts_with("otpauth://") || text.starts_with("otpauth-migration://") {
+                            return text
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for ec_bits in 0..4u64 {
+        for mask_idx in 0..8u64 {
+            let decoded: Result<str, AppError> = try { try_format(mat.clone(), version, dim, ec_bits, mask_idx)? }
+            if decoded is .Ok(text) {
+                if text.starts_with("otpauth://") || text.starts_with("otpauth-migration://") {
+                    return text
+                }
+            }
+        }
+    }
+    fail AppError { message: "QR code found but could not be decoded" }
+}
+
+test "decodes otpauth qr png image" {
+    let hex_text: str = "89504e470d0a1a0a0000000d494844520000007b0000007b0802000000dba568280000034d49444154789ced9dc98edc300c05d341feff972737e52080e036e5ee4cd5b16d2dfd40139448d9afafafaf5f02f2fbe909fc38549c46c569549c46c569549c46c569549c46c569549c46c569fe646e7abd5e9331ced64da99f4cabe13df79ed2d63f0dd0c669549c26e5550ea5adddcc135aea30e304820e4bce6dfd9f1eb4711a15a7a97995432636082e05cd4b97b6a2a060cebd7f1aa08dd3a8384dd3abf4c83cc59907bce4164aa30368e3342a4e837a95c01b941c4e269e79db3a1c6d9c46c5699a5e65eb99ed051bf7347abbac9941d7bd93364ea3e23435af324c9104214ae69e5ec6a7b4a4ba2fada38dd3a838cd8b5c2964fc436fe334d33c331f006d9c46c5696af52a196f300c24b6c2a18061f4d27389076d9c46c569d058e5dfa8dfb6be08d85a52dd974a68e3342a4ed3acaddd8a3a8659a161b96c6f0564acf261a838cdb4b6b6577912dc5c7253a55ddf0ca556bd0c94364ea3e23429afb29546c96c56648638bf94229c61ec946995411ba751719ae90a28734fe0047a0c0f0cf69c5bafd58d364ea3e234cd58a597e8e91dffd93ae8d7abea0f5c87bbb59f818ad3d47240bd67b65794328c0db6fcdefa49676d9c46c569525e65b8fbb1b59d9299e1a194350e06ddf272076d9c46c569f6bdca61b86e0aee290d9a193dc39603d4c669549c66ba027af649cf4c637db535dc73d6c669549ca659af52aa0f1966694b671233fddc6c95a918abbc232a4e535b011d86f521c33718dcfddc0c13ca5b1b3537da388d8ad34cdf30b95e3a9219347329532d13f8466b6bff1f549ca679ba70eb60726fcb655879529a6aafc3006d9c46c5699a6f6d2a9d0a7c649554aa921d16ea1babbc352a4ed3cc2c6f1dffb9eff9be97126cede10cd771da388d8ad33cf32eb89b61415ad02a339fdeaeaf2ba0cf40c5699a39a012eb45efa5f9f422a5adc8e4461ba751719ab7fb7661e94c62d0e19dfa29350f30b3fc61a838cd33df2eccf4d36bd5734abd57aff4d0c669549ce65dbe5dd8abda1d26826fd6335937da388d8ad3a05ee5507214c32061b8451c74582a993b68e3342a4e837ebb70bdc62cb867781ca9e43a3cb3fcd6a838cdc3df2e3c6c25b8b7eaf4823aff1b6395b746c5699ef91ed04f461ba751711a15a751711a15a751711a15a751711a15a751711a15a7f90b6a8bfde62be20be30000000049454e44ae426082"
+    let bytes: Vec<u8> = std.enc.hex_decode_vec(hex_text)?
+    let text: str = decode_qr_image(bytes.view_of())?
+    assert text == "otpauth://totp/demo?secret=JBSWY3DPEHPK3PXP&issuer=Demo"
+}

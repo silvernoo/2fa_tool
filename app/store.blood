@@ -1,0 +1,286 @@
+namespace app
+
+/// Encrypted store envelope written to `$TOTP_DATA_DIR/store.json`.
+@derive(std.Json, Eq, Show)
+pub struct StoreEnvelope {
+    pub version: u64,
+    pub kdf: str,
+    pub mem_kib: u64,
+    pub iterations: u64,
+    pub parallelism: u64,
+    pub salt: str,
+    pub nonce: str,
+    pub ciphertext: str,
+}
+
+/// Plaintext contents encrypted inside the store envelope.
+@derive(std.Json, Eq, Show)
+pub struct StoreData {
+    pub accounts: Vec<Account>,
+}
+
+pub const STORE_FILE_NAME: str = "store.json"
+pub const KEY_FILE_NAME: str = "key"
+priv const STORE_AAD: str = "2fa_tool_store_v1"
+priv const KDF_MEM_KIB: u32 = 19456u32
+priv const KDF_ITERATIONS: u32 = 2u32
+priv const KDF_PARALLELISM: u32 = 1u32
+priv const SALT_LEN: u64 = 16u64
+priv const NONCE_LEN: u64 = 12u64
+priv const DERIVED_KEY_LEN: u64 = 32u64
+
+pub fn store_file_path(data_dir: str) -> str {
+    std.path.join(data_dir, STORE_FILE_NAME)
+}
+
+pub fn key_file_path(data_dir: str) -> str {
+    std.path.join(data_dir, KEY_FILE_NAME)
+}
+
+pub fn ensure_data_dir(data_dir: str) needs { std.sys.Fs } fails { AppError } {
+    let exists: bool = try { std.sys.Fs.exists(data_dir)? } catch { _ => fail AppError { message: "cannot access data directory" } }
+    if !exists {
+        try {
+            std.sys.Fs.create_dir(data_dir)?
+        } catch {
+            _ => fail AppError { message: "cannot create data directory" }
+        }
+    }
+}
+
+/// Generates a new cryptographically secure 256-bit key (64 hex characters).
+pub fn generate_key() -> str needs { std.sys.Random } fails { AppError } {
+    let bytes: Vec<u8> = random_bytes(32u64)?
+    std.enc.hex_str(bytes.view_of())
+}
+
+priv fn random_bytes(n: u64) -> Vec<u8> needs { std.sys.Random } fails { AppError } {
+    let bytes: Vec<u8> = try { std.sys.Random.bytes(n)? } catch { _ => fail AppError { message: "secure random source failed" } }
+    bytes
+}
+
+pub fn read_key_file(data_dir: str) -> Option<str> needs { std.sys.Fs } fails { AppError } {
+    let path: str = key_file_path(data_dir)
+    let exists: bool = try { std.sys.Fs.exists(path)? } catch { _ => fail AppError { message: "cannot access key file" } }
+    if !exists {
+        return .None
+    }
+    let text: str = try { std.sys.Fs.read_text(path)? } catch { _ => fail AppError { message: "cannot read key file" } }
+    let key: str = text.trim().clone()
+    if key.is_empty() {
+        return .None
+    }
+    .Some(key)
+}
+
+pub fn write_key_file(data_dir: str, key: str) needs { std.sys.Fs, std.os.Libc } fails { AppError } {
+    ensure_data_dir(data_dir)?
+    let path: str = key_file_path(data_dir)
+    let bytes: Vec<u8> = std.bytes.of_str(key)
+    try {
+        std.os.replace_file(path, bytes.view_of(), std.os.Durability.Synced)?
+    } catch {
+        _ => fail AppError { message: "cannot write key file" }
+    }
+}
+
+/// Resolves the access key: explicit option -> `$TOTP_DATA_DIR/key` -> generate + persist.
+/// Returns `(key, generated)`.
+pub fn resolve_key(data_dir: str, explicit: Option<str>) -> (str, bool) needs { std.sys.Fs, std.sys.Random, std.os.Libc } fails { AppError } {
+    if explicit is .Some(v) {
+        if !v.is_empty() {
+            return (v.clone(), false)
+        }
+    }
+    if read_key_file(data_dir)? is .Some(existing) {
+        return (existing, false)
+    }
+    let generated: str = generate_key()?
+    write_key_file(data_dir, generated)?
+    (generated, true)
+}
+
+fn derive_key(password: str, salt: [u8], mem_kib: u32, iterations: u32, parallelism: u32) -> Vec<u8> fails { AppError } {
+    let pw: Vec<u8> = std.bytes.of_str(password)
+    let ok: bool = true
+    let derived: Vec<u8> = try {
+        std.crypto.argon2id(pw.view_of(), salt, mem_kib, iterations, parallelism, DERIVED_KEY_LEN)?
+    } catch {
+        _ => fail AppError { message: "key derivation failed" }
+    }
+    let _ = ok
+    derived
+}
+
+/// Encrypts accounts under `key` with Argon2id + AES-256-GCM, returning the envelope JSON.
+pub fn encrypt_accounts(key: str, accounts: Vec<Account>) -> str needs { std.sys.Random } fails { AppError } {
+    let data = StoreData { accounts: accounts.clone() }
+    let plain: str = std.json.encode(data)
+    let salt: Vec<u8> = random_bytes(SALT_LEN)?
+    let nonce: Vec<u8> = random_bytes(NONCE_LEN)?
+    let derived: Vec<u8> = derive_key(key, salt.view_of(), KDF_MEM_KIB, KDF_ITERATIONS, KDF_PARALLELISM)?
+    let sealed = std.bytes.Bytes.new()
+    let aad: Vec<u8> = std.bytes.of_str(STORE_AAD)
+    let plain_bytes: Vec<u8> = std.bytes.of_str(plain)
+    try {
+        std.crypto.aes_gcm_seal(derived.view_of(), nonce.view_of(), aad.view_of(), plain_bytes.view_of(), mut sealed)?
+    } catch {
+        _ => fail AppError { message: "encryption failed" }
+    }
+    let envelope = StoreEnvelope {
+        version: 1u64,
+        kdf: "argon2id",
+        mem_kib: KDF_MEM_KIB.to_u64(),
+        iterations: KDF_ITERATIONS.to_u64(),
+        parallelism: KDF_PARALLELISM.to_u64(),
+        salt: std.enc.hex_str(salt.view_of()),
+        nonce: std.enc.hex_str(nonce.view_of()),
+        ciphertext: std.enc.hex_str(sealed.view_of()),
+    }
+    std.json.encode(envelope)
+}
+
+/// Decrypts the envelope JSON under `key`. Fails with a clear message on a wrong key.
+pub fn decrypt_accounts(key: str, text: str) -> Vec<Account> fails { AppError } {
+    let envelope: StoreEnvelope = try { std.json.decode<StoreEnvelope>(text)? } catch { _ => fail AppError { message: "corrupt store file (bad JSON)" } }
+    if envelope.version != 1u64 || envelope.kdf != "argon2id" {
+        fail AppError { message: "unsupported store format" }
+    }
+    if envelope.mem_kib == 0u64 || envelope.mem_kib > 4294967295u64 || envelope.iterations == 0u64 || envelope.iterations > 4294967295u64 || envelope.parallelism == 0u64 || envelope.parallelism > 4294967295u64 {
+        fail AppError { message: "invalid KDF parameters in store file" }
+    }
+    let salt: Vec<u8> = try { std.enc.hex_decode_vec(envelope.salt)? } catch { _ => fail AppError { message: "corrupt store file (salt)" } }
+    let nonce: Vec<u8> = try { std.enc.hex_decode_vec(envelope.nonce)? } catch { _ => fail AppError { message: "corrupt store file (nonce)" } }
+    let ciphertext: Vec<u8> = try { std.enc.hex_decode_vec(envelope.ciphertext)? } catch { _ => fail AppError { message: "corrupt store file (ciphertext)" } }
+    if salt.len() < 8u64 || nonce.len() != NONCE_LEN || ciphertext.len() < 16u64 {
+        fail AppError { message: "corrupt store file (field lengths)" }
+    }
+    let derived: Vec<u8> = derive_key(
+        key,
+        salt.view_of(),
+        envelope.mem_kib.to_u32(),
+        envelope.iterations.to_u32(),
+        envelope.parallelism.to_u32(),
+    )?
+    let out = std.bytes.Bytes.new()
+    let aad: Vec<u8> = std.bytes.of_str(STORE_AAD)
+    let opened: bool = try {
+        std.crypto.aes_gcm_open(derived.view_of(), nonce.view_of(), aad.view_of(), ciphertext.view_of(), mut out)?
+        true
+    } catch {
+        _ => false
+    }
+    if !opened {
+        fail AppError { message: "wrong key or corrupted store" }
+    }
+    let plain: str = try { std.bytes.to_str(out.view_of())? } catch { _ => fail AppError { message: "corrupt store plaintext" } }
+    let data: StoreData = try { std.json.decode<StoreData>(plain)? } catch { _ => fail AppError { message: "corrupt store contents" } }
+    data.accounts
+}
+
+/// Loads and decrypts accounts from `$data_dir/store.json` (empty when missing).
+pub fn load_accounts(data_dir: str, key: str) -> Vec<Account> needs { std.sys.Fs } fails { AppError } {
+    let path: str = store_file_path(data_dir)
+    let exists: bool = try { std.sys.Fs.exists(path)? } catch { _ => fail AppError { message: "cannot access store file" } }
+    if !exists {
+        return []
+    }
+    let text: str = try { std.sys.Fs.read_text(path)? } catch { _ => fail AppError { message: "cannot read store file" } }
+    decrypt_accounts(key, text)?
+}
+
+/// Encrypts and atomically writes all accounts to `$data_dir/store.json` (mode 0600).
+pub fn save_accounts(data_dir: str, key: str, accounts: Vec<Account>) needs { std.sys.Fs, std.sys.Random, std.os.Libc } fails { AppError } {
+    ensure_data_dir(data_dir)?
+    let envelope: str = encrypt_accounts(key, accounts)?
+    let path: str = store_file_path(data_dir)
+    let bytes: Vec<u8> = std.bytes.of_str(envelope)
+    try {
+        std.os.replace_file(path, bytes.view_of(), std.os.Durability.Synced)?
+    } catch {
+        _ => fail AppError { message: "cannot write store file" }
+    }
+}
+
+/// Like [[save_accounts]], but returns `Some(message)` on failure instead of raising.
+pub fn save_accounts_check(data_dir: str, key: str, accounts: Vec<Account>) -> Option<str> needs { std.sys.Fs, std.sys.Random, std.os.Libc } {
+    let err: Option<str> = try {
+        save_accounts(data_dir, key, accounts)?
+        .None
+    } catch {
+        AppError { message } => .Some(message),
+    }
+    err
+}
+
+/// Re-encrypts the current accounts under a new key (used by `set-key`).
+pub fn change_key(data_dir: str, old_key: str, new_key: str, accounts: Vec<Account>) needs { std.sys.Fs, std.sys.Random, std.os.Libc } fails { AppError } {
+    save_accounts(data_dir, new_key, accounts)?
+    write_key_file(data_dir, new_key)?
+    let _ = old_key
+}
+
+/// Constant-time comparison of a presented token against the configured access key.
+pub fn key_matches(expected: str, presented: str) -> bool {
+    if expected.is_empty() || presented.is_empty() {
+        return false
+    }
+    let a: [u8; 32] = std.crypto.sha256(std.bytes.of_str(expected).view_of())
+    let b: [u8; 32] = std.crypto.sha256(std.bytes.of_str(presented).view_of())
+    std.crypto.ct_eq(a, b)
+}
+
+test "encrypt decrypt roundtrip" {
+    provide { std.sys.Random.Live } {
+        let acct: Account = Account {
+            name: "alice",
+            label: "alice",
+            issuer: "Example",
+            secret: "JBSWY3DPEHPK3PXP",
+            algorithm: "SHA1",
+            digits: 6u64,
+            period: 30u64,
+        }
+        let env: str = encrypt_accounts("correct horse battery staple", [acct])?
+        let loaded: Vec<Account> = decrypt_accounts("correct horse battery staple", env)?
+        assert loaded.len() == 1u64
+        assert loaded[0].name == "alice"
+        assert loaded[0].secret == "JBSWY3DPEHPK3PXP"
+    }
+}
+
+test "wrong key is rejected" {
+    provide { std.sys.Random.Live } {
+        let env: str = encrypt_accounts("key-one", [])?
+        let rejected: bool = try {
+            let _accounts: Vec<Account> = decrypt_accounts("key-two", env)?
+            false
+        } catch {
+            AppError { .. } => true,
+        }
+        assert rejected
+    }
+}
+
+test "key comparison is exact" {
+    assert key_matches("secret-key", "secret-key")
+    assert !key_matches("secret-key", "secret-kez")
+    assert !key_matches("", "")
+}
+
+test "encrypted envelope does not leak plaintext secret" {
+    provide { std.sys.Random.Live } {
+        let acct: Account = Account {
+            name: "bob",
+            label: "bob",
+            issuer: "",
+            secret: "JBSWY3DPEHPK3PXP",
+            algorithm: "SHA1",
+            digits: 6u64,
+            period: 30u64,
+        }
+        let env: str = encrypt_accounts("my-pass", [acct])?
+        assert !env.contains("JBSWY3DPEHPK3PXP")
+        assert !env.contains("bob")
+    }
+}

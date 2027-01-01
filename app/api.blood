@@ -1,0 +1,323 @@
+namespace app
+
+@derive(std.Json, Eq, Show)
+pub struct AccountCode {
+    pub name: str,
+    pub label: str,
+    pub issuer: str,
+    pub code: str,
+    pub remaining: u64,
+    pub period: u64,
+    pub digits: u64,
+    pub algorithm: str,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct AccountsResponse {
+    pub accounts: Vec<AccountCode>,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct HealthResponse {
+    pub status: str,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct ImportRequest {
+    pub name: str = "",
+    pub uri: str = "",
+    pub secret: str = "",
+    pub issuer: str = "",
+    pub algorithm: str = "SHA1",
+    pub digits: u64 = 6u64,
+    pub period: u64 = 30u64,
+    pub force: bool = false,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct ImportResponse {
+    pub ok: bool,
+    pub account: AccountCode,
+    pub accounts: Vec<AccountCode>,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct MessageResponse {
+    pub ok: bool,
+    pub message: str,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct ErrorResponse {
+    pub error: str,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct VerifyRequest {
+    pub name: str,
+    pub code: str,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct VerifyResponse {
+    pub valid: bool,
+    pub name: str,
+}
+
+/// Current Unix time in seconds.
+pub fn unix_now() -> u64 needs { std.sys.Clock } {
+    let ns: i64 = std.sys.Clock.wall().ns
+    if ns <= 0i64 {
+        return 0u64
+    }
+    (ns / 1_000_000_000i64).to_u64()
+}
+
+/// Builds the current code view for one account at `unix_seconds`.
+pub fn account_code_at(account: Account, unix_seconds: u64) -> AccountCode {
+    let code: str = match (try { totp_code_at(account.clone(), unix_seconds)? }) {
+        .Ok(c) => c,
+        .Err(_) => "".clone(),
+    }
+    AccountCode {
+        name: account.name.clone(),
+        label: account.label.clone(),
+        issuer: account.issuer.clone(),
+        code,
+        remaining: totp_remaining(unix_seconds, account.period),
+        period: account.period,
+        digits: account.digits,
+        algorithm: account.algorithm.clone(),
+    }
+}
+
+struct ApiState {
+    key: str,
+    data_dir: str,
+    accounts: Vec<Account>,
+}
+
+priv fn json_error(status: u16, message: str) -> http.Response {
+    http.Response.json(status, ErrorResponse { error: message.clone() })
+}
+
+priv fn find_account_index(accounts: Vec<Account>, name: str) -> Option<u64> {
+    let found: Option<u64> = .None
+    for i in 0..accounts.len() {
+        if accounts[i].name == name {
+            found = .Some(i)
+        }
+    }
+    found
+}
+
+priv fn request_authorized(req: http.Request, expected: str) -> bool {
+    let bearer: str = req.bearer() ?? ""
+    if key_matches(expected, bearer) {
+        return true
+    }
+    let header: str = req.header("X-API-Key") ?? ""
+    key_matches(expected, header)
+}
+
+priv fn api_state_new(data_dir: str, key: str, accounts: Vec<Account>) -> std.sync.Shared<std.sync.Mutex<ApiState>> {
+    std.sync.Shared.new_mutex<ApiState>(ApiState {
+        key: key.clone(),
+        data_dir: data_dir.clone(),
+        accounts: accounts.clone(),
+    })
+}
+
+/// HTTP API layer serving the authenticated TOTP endpoints.
+pub layer ApiLayer(move data_dir: str, move key: str, move accounts: Vec<Account>): http.App needs { std.sys.Clock, std.sys.Fs, std.sys.Random, std.os.Libc } {
+    let state: std.sync.Shared<std.sync.Mutex<ApiState>> = api_state_new(data_dir, key, accounts)
+
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Get, "/health", 0u32)?
+        b.add(http.Method.Get, "/api/accounts", 1u32)?
+        b.add(http.Method.Get, "/api/accounts/{name}", 2u32)?
+        b.add(http.Method.Post, "/api/accounts", 3u32)?
+        b.add(http.Method.Delete, "/api/accounts/{name}", 4u32)?
+        b.add(http.Method.Post, "/api/verify", 5u32)?
+        b.add(http.Method.Post, "/api/import-image", 6u32)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(res) {
+            return res
+        }
+        let rid: u32 = req.route_id()
+        if rid == 0u32 {
+            return http.Response.json(200, HealthResponse { status: "ok" })
+        }
+        let expected_key: str = std.sync.Shared.with_mutex<ApiState, str>(state, |mut st: ApiState| -> str {
+            st.key.clone()
+        })
+        if !request_authorized(req, expected_key) {
+            return http.Response.with_header(json_error(401, "unauthorized: pass Authorization: Bearer <key> or X-API-Key"), "WWW-Authenticate", "Bearer")
+        }
+        let now: u64 = unix_now()
+        if rid == 1u32 {
+            let views: Vec<AccountCode> = std.sync.Shared.with_mutex<ApiState, Vec<AccountCode>>(state, |mut st: ApiState| -> Vec<AccountCode> {
+                let list: Vec<AccountCode> = []
+                for i in 0..st.accounts.len() {
+                    list.push(account_code_at(st.accounts[i].clone(), now))
+                }
+                list
+            })
+            return http.Response.json(200, AccountsResponse { accounts: views })
+        }
+        if rid == 2u32 {
+            let raw_name: Option<str> = req.param(0u64)
+            let name: str = raw_name ?? ""
+            let found: Option<AccountCode> = std.sync.Shared.with_mutex<ApiState, Option<AccountCode>>(state, |mut st: ApiState| -> Option<AccountCode> {
+                match find_account_index(st.accounts.clone(), name) {
+                    .Some(idx) => .Some(account_code_at(st.accounts[idx].clone(), now)),
+                    .None => .None,
+                }
+            })
+            if found is .Some(view) {
+                return http.Response.json(200, view)
+            }
+            return json_error(404, "account not found")
+        }
+        if rid == 3u32 {
+            let body: ImportRequest = try {
+                req.json<ImportRequest>()?
+            } catch {
+                http.Answered { answer } => return answer,
+            }
+            let created: Vec<Account> = if !body.uri.is_empty() {
+                match (try { accounts_from_uri(body.uri.clone(), body.name.clone())? }) {
+                    .Ok(list) => list,
+                    .Err(e) => return json_error(400, e.message),
+                }
+            } else if !body.secret.is_empty() {
+                match (try { account_from_secret(body.name.clone(), body.secret.clone(), body.issuer.clone(), body.algorithm.clone(), body.digits, body.period)? }) {
+                    .Ok(a) => [a],
+                    .Err(e) => return json_error(400, e.message),
+                }
+            } else {
+                return json_error(400, "provide either uri or secret")
+            }
+            let outcome: (u16, Option<str>) = std.sync.Shared.with_mutex<ApiState, (u16, Option<str>)>(state, |mut st: ApiState| -> (u16, Option<str>) {
+                let next: Vec<Account> = st.accounts.clone()
+                for i in 0..created.len() {
+                    let account: Account = created[i].clone()
+                    let existing: Option<u64> = find_account_index(next.clone(), account.name.clone())
+                    if existing is .Some(idx) {
+                        if !body.force {
+                            return (409u16, .Some("account '${account.name}' already exists (set force=true to replace)".clone()))
+                        }
+                        next[idx] = account.clone()
+                    } else {
+                        next.push(account.clone())
+                    }
+                }
+                let err: Option<str> = save_accounts_check(st.data_dir.clone(), st.key.clone(), next.clone())
+                if err is .Some(message) {
+                    return (500u16, .Some(message))
+                }
+                st.accounts = next
+                (201u16, .None)
+            })
+            let (status, err_msg): (u16, Option<str>) = outcome
+            if err_msg is .Some(message) {
+                return json_error(status, message)
+            }
+            let views: Vec<AccountCode> = []
+            for i in 0..created.len() {
+                views.push(account_code_at(created[i].clone(), now))
+            }
+            let first: AccountCode = views[0].clone()
+            return http.Response.json(201, ImportResponse { ok: true, account: first, accounts: views })
+        }
+        if rid == 4u32 {
+            let raw_name: Option<str> = req.param(0u64)
+            let name: str = raw_name ?? ""
+            let result: Option<str> = std.sync.Shared.with_mutex<ApiState, Option<str>>(state, |mut st: ApiState| -> Option<str> {
+                match find_account_index(st.accounts.clone(), name) {
+                    .None => .Some("account not found".clone()),
+                    .Some(idx) => {
+                        let next: Vec<Account> = []
+                        for i in 0..st.accounts.len() {
+                            if i != idx {
+                                next.push(st.accounts[i].clone())
+                            }
+                        }
+                        let err: Option<str> = save_accounts_check(st.data_dir.clone(), st.key.clone(), next.clone())
+                        if err is .None {
+                            st.accounts = next
+                        }
+                        err
+                    },
+                }
+            })
+            if result is .Some(message) {
+                if message == "account not found" {
+                    return json_error(404, message)
+                }
+                return json_error(500, message)
+            }
+            return http.Response.json(200, MessageResponse { ok: true, message: "deleted" })
+        }
+        if rid == 5u32 {
+            let body: VerifyRequest = try {
+                req.json<VerifyRequest>()?
+            } catch {
+                http.Answered { answer } => return answer,
+            }
+            let valid: bool = std.sync.Shared.with_mutex<ApiState, bool>(state, |mut st: ApiState| -> bool {
+                match find_account_index(st.accounts.clone(), body.name.clone()) {
+                    .Some(idx) => verify_code_at(st.accounts[idx].clone(), body.code.clone(), now),
+                    .None => false,
+                }
+            })
+            return http.Response.json(200, VerifyResponse { valid, name: body.name })
+        }
+        if rid == 6u32 {
+            let qr_text: str = match (try { decode_qr_image(req.body_bytes())? }) {
+                .Ok(text) => text,
+                .Err(e) => return json_error(400, e.message),
+            }
+            let created: Vec<Account> = match (try { accounts_from_uri(qr_text, "")? }) {
+                .Ok(list) => list,
+                .Err(e) => return json_error(400, e.message),
+            }
+            let query_str: str = std.bytes.to_str(req.query()) ?? ""
+            let force: bool = query_str.contains("force=1") || query_str.contains("force=true")
+            let outcome: (u16, Option<str>) = std.sync.Shared.with_mutex<ApiState, (u16, Option<str>)>(state, |mut st: ApiState| -> (u16, Option<str>) {
+                let next: Vec<Account> = st.accounts.clone()
+                for i in 0..created.len() {
+                    let account: Account = created[i].clone()
+                    let existing: Option<u64> = find_account_index(next.clone(), account.name.clone())
+                    if existing is .Some(idx) {
+                        if !force {
+                            return (409u16, .Some("account '${account.name}' already exists (set force=1 to replace)".clone()))
+                        }
+                        next[idx] = account.clone()
+                    } else {
+                        next.push(account.clone())
+                    }
+                }
+                let err: Option<str> = save_accounts_check(st.data_dir.clone(), st.key.clone(), next.clone())
+                if err is .Some(message) {
+                    return (500u16, .Some(message))
+                }
+                st.accounts = next
+                (201u16, .None)
+            })
+            let (status, err_msg): (u16, Option<str>) = outcome
+            if err_msg is .Some(message) {
+                return json_error(status, message)
+            }
+            let views: Vec<AccountCode> = []
+            for i in 0..created.len() {
+                views.push(account_code_at(created[i].clone(), now))
+            }
+            let first: AccountCode = views[0].clone()
+            return http.Response.json(201, ImportResponse { ok: true, account: first, accounts: views })
+        }
+        json_error(404, "not found")
+    }
+}

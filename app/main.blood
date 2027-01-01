@@ -1,0 +1,503 @@
+namespace app
+
+struct Cli {
+    data_dir: str,
+    key: Option<str>,
+    json: bool,
+    help: bool,
+    host: str,
+    port: u16,
+    name: str,
+    uri: str,
+    image: str,
+    secret: str,
+    issuer: str,
+    algorithm: str,
+    digits: u64,
+    period: u64,
+    force: bool,
+    positional: Vec<str>,
+}
+
+priv fn usage() -> str {
+    let s: str = ""
+    s.push("2fa-tool - TOTP (RFC 6238 / otpauth) CLI and HTTP server\n")
+    s.push("\n")
+    s.push("Usage:\n")
+    s.push("  totp [--data-dir DIR] [--key KEY] <command> [args]\n")
+    s.push("\n")
+    s.push("Commands:\n")
+    s.push("  serve [--host 0.0.0.0] [--port 8080]   Start authenticated HTTP API\n")
+    s.push("  import --image FILE [--name NAME]      Decode a TOTP QR image locally and import\n")
+    s.push("  import <otpauth-uri> [--name NAME]     Import standard otpauth URI text\n")
+    s.push("  import --name NAME --secret BASE32     Import a raw base32 secret\n")
+    s.push("  import - [--name NAME]                 Read otpauth URI from stdin\n")
+    s.push("  list [--json]                          List accounts with current codes\n")
+    s.push("  code <name> [--json]                   Show the current code for an account\n")
+    s.push("  verify <name> <code> [--json]          Verify a code (exit 0 when valid)\n")
+    s.push("  remove <name>                          Delete an account\n")
+    s.push("  set-key <newkey>                       Re-encrypt the store with a new access key\n")
+    s.push("  help                                   Show this help\n")
+    s.push("\n")
+    s.push("Options:\n")
+    s.push("  --data-dir DIR   Data directory (default $$TOTP_DATA_DIR or ./data)\n")
+    s.push("  --key KEY        Access key (default $$TOTP_KEY, else DIR/key)\n")
+    s.push("  --json           JSON output where supported\n")
+    s.push("  --force          Replace an existing account on import\n")
+    s.push("\n")
+    s.push("On first start, if no key is configured, a secure random key is generated\n")
+    s.push("and saved to DIR/key (mode 0600), then printed once to stderr.\n")
+    s
+}
+
+priv fn out(s: str) needs { std.sys.Stdio } fails { AppError } {
+    try {
+        std.sys.Stdio.write_out(std.bytes.of_str(s).view_of())?
+    } catch {
+        _ => fail AppError { message: "cannot write stdout" }
+    }
+}
+
+priv fn parse_u64_value(text: str, option: str) -> u64 fails { AppError } {
+    let value: u64 = try { std.num.parse_u64(text)? } catch { _ => fail AppError { message: "invalid value for $option" } }
+    value
+}
+
+priv fn parse_u16_value(text: str, option: str) -> u16 fails { AppError } {
+    let value: u16 = try { std.num.parse_u16(text)? } catch { _ => fail AppError { message: "invalid value for $option" } }
+    value
+}
+
+priv fn parse_cli(args: Vec<str>) -> Cli needs { std.sys.Env } fails { AppError } {
+    let data_dir: str = std.sys.Env.var("TOTP_DATA_DIR") ?? "./data"
+    let env_key: Option<str> = std.sys.Env.var("TOTP_KEY")
+    let env_host: str = std.sys.Env.var("TOTP_HOST") ?? "0.0.0.0"
+    let env_port_text: Option<str> = std.sys.Env.var("TOTP_PORT")
+    let env_port: u16 = if env_port_text is .Some(v) { parse_u16_value(v.clone(), "TOTP_PORT")? } else { 8080u16 }
+    let cli = Cli {
+        data_dir,
+        key: env_key,
+        json: false,
+        help: false,
+        host: env_host,
+        port: env_port,
+        name: "",
+        uri: "",
+        image: "",
+        secret: "",
+        issuer: "",
+        algorithm: "SHA1",
+        digits: 6u64,
+        period: 30u64,
+        force: false,
+        positional: [],
+    }
+    let i: u64 = 0u64
+    loop {
+        if i >= args.len() {
+            break
+        }
+        let a: str = args[i].clone()
+        if a == "--data-dir" {
+            i += 1u64
+            if i >= args.len() {
+                fail AppError { message: "--data-dir requires a value" }
+            }
+            cli.data_dir = args[i].clone()
+        } else if a == "--key" {
+            i += 1u64
+            if i >= args.len() {
+                fail AppError { message: "--key requires a value" }
+            }
+            cli.key = .Some(args[i].clone())
+        } else if a == "--name" {
+            i += 1u64
+            if i >= args.len() {
+                fail AppError { message: "--name requires a value" }
+            }
+            cli.name = args[i].clone()
+        } else if a == "--uri" {
+            i += 1u64
+            if i >= args.len() {
+                fail AppError { message: "--uri requires a value" }
+            }
+            cli.uri = args[i].clone()
+        } else if a == "--image" || a == "--qr" {
+            i += 1u64
+            if i >= args.len() {
+                fail AppError { message: "--image requires a value" }
+            }
+            cli.image = args[i].clone()
+        } else if a == "--secret" {
+            i += 1u64
+            if i >= args.len() {
+                fail AppError { message: "--secret requires a value" }
+            }
+            cli.secret = args[i].clone()
+        } else if a == "--issuer" {
+            i += 1u64
+            if i >= args.len() {
+                fail AppError { message: "--issuer requires a value" }
+            }
+            cli.issuer = args[i].clone()
+        } else if a == "--algorithm" {
+            i += 1u64
+            if i >= args.len() {
+                fail AppError { message: "--algorithm requires a value" }
+            }
+            cli.algorithm = args[i].clone()
+        } else if a == "--digits" {
+            i += 1u64
+            if i >= args.len() {
+                fail AppError { message: "--digits requires a value" }
+            }
+            cli.digits = parse_u64_value(args[i].clone(), "--digits")?
+        } else if a == "--period" {
+            i += 1u64
+            if i >= args.len() {
+                fail AppError { message: "--period requires a value" }
+            }
+            cli.period = parse_u64_value(args[i].clone(), "--period")?
+        } else if a == "--port" {
+            i += 1u64
+            if i >= args.len() {
+                fail AppError { message: "--port requires a value" }
+            }
+            cli.port = parse_u16_value(args[i].clone(), "--port")?
+        } else if a == "--host" {
+            i += 1u64
+            if i >= args.len() {
+                fail AppError { message: "--host requires a value" }
+            }
+            cli.host = args[i].clone()
+        } else if a == "--json" {
+            cli.json = true
+        } else if a == "--force" {
+            cli.force = true
+        } else if a == "--help" || a == "-h" {
+            cli.help = true
+        } else if a.starts_with("-") && a != "-" {
+            fail AppError { message: "unknown option: $a" }
+        } else {
+            cli.positional.push(a)
+        }
+        i += 1u64
+    }
+    cli
+}
+
+priv fn load_for_cli(cli: Cli) -> (str, Vec<Account>) needs { std.sys.Fs, std.sys.Random, std.os.Libc, std.sys.Stdio } fails { AppError } {
+    let (key, generated): (str, bool) = resolve_key(cli.data_dir.clone(), cli.key)?
+    if generated {
+        std.sys.Stdio.eprintln("generated new access key and saved it to ${key_file_path(cli.data_dir.clone())}:")
+        std.sys.Stdio.eprintln(key.clone())
+    }
+    let accounts: Vec<Account> = load_accounts(cli.data_dir.clone(), key)?
+    (key, accounts)
+}
+
+priv fn positional_arg(cli: Cli, idx: u64) -> str {
+    if idx < cli.positional.len() {
+        return cli.positional[idx].clone()
+    }
+    "".clone()
+}
+
+priv fn read_stdin_text() -> str needs { std.sys.Stdio } fails { AppError } {
+    let bytes = try { std.sys.Stdio.read_all_bytes(std.u64.MAX)? } catch { _ => fail AppError { message: "cannot read stdin" } }
+    let text: str = try { bytes.to_str()? } catch { _ => fail AppError { message: "stdin is not valid UTF-8" } }
+    text.trim().clone()
+}
+
+priv fn decode_qr_file(path: str) -> str needs { std.sys.Fs } fails { AppError } {
+    let exists: bool = try { std.sys.Fs.exists(path)? } catch { _ => fail AppError { message: "cannot access image file '$path'" } }
+    if !exists {
+        fail AppError { message: "image file not found: $path" }
+    }
+    let bytes: Vec<u8> = try { std.sys.Fs.read(path)? } catch { _ => fail AppError { message: "cannot read image file '$path'" } }
+    decode_qr_image(bytes.view_of())?
+}
+
+priv fn cmd_import(cli: Cli) needs { std.sys.Fs, std.sys.Random, std.os.Libc, std.sys.Stdio } fails { AppError } {
+    let (key, accounts): (str, Vec<Account>) = load_for_cli(cli.clone())?
+    let created: Vec<Account> = if !cli.secret.is_empty() {
+        let chosen_name: str = if !cli.name.is_empty() { cli.name.clone() } else { positional_arg(cli.clone(), 1u64) }
+        let acct: Account = account_from_secret(chosen_name, cli.secret.clone(), cli.issuer.clone(), cli.algorithm.clone(), cli.digits, cli.period)?
+        [acct]
+    } else {
+        let raw_uri: str = if !cli.image.is_empty() {
+            cli.image.clone()
+        } else if !cli.uri.is_empty() {
+            cli.uri.clone()
+        } else {
+            positional_arg(cli.clone(), 1u64)
+        }
+        if raw_uri.is_empty() {
+            fail AppError { message: "missing QR image or otpauth URI (pass a file, URI, --image, or --secret)" }
+        }
+        let uri_text: str = if !cli.image.is_empty() {
+            decode_qr_file(cli.image.clone())?
+        } else if raw_uri == "-" {
+            read_stdin_text()?
+        } else if raw_uri.starts_with("otpauth://") || raw_uri.starts_with("otpauth-migration://") {
+            raw_uri.clone()
+        } else {
+            let existing_file: bool = try { std.sys.Fs.exists(raw_uri.clone())? } catch { _ => false }
+            if existing_file {
+                decode_qr_file(raw_uri)?
+            } else {
+                raw_uri.clone()
+            }
+        }
+        accounts_from_uri(uri_text, cli.name.clone())?
+    }
+    let next: Vec<Account> = accounts.clone()
+    let imported: Vec<str> = []
+    for i in 0..created.len() {
+        let account: Account = created[i].clone()
+        let existing: Option<u64> = find_account(next.clone(), account.name.clone())
+        if existing is .Some(idx) {
+            if !cli.force {
+                fail AppError { message: "account '${account.name}' already exists (use --force to replace)" }
+            }
+            next[idx] = account.clone()
+        } else {
+            next.push(account.clone())
+        }
+        imported.push(account.name.clone())
+    }
+    save_accounts(cli.data_dir.clone(), key.clone(), next)?
+    for i in 0..imported.len() {
+        out("imported ${imported[i]}\n")?
+    }
+}
+
+priv fn find_account(accounts: Vec<Account>, name: str) -> Option<u64> {
+    let found: Option<u64> = .None
+    for i in 0..accounts.len() {
+        if accounts[i].name == name {
+            found = .Some(i)
+        }
+    }
+    found
+}
+
+priv fn accounts_json(accounts: Vec<Account>, now: u64) -> str {
+    let views: Vec<AccountCode> = []
+    for i in 0..accounts.len() {
+        views.push(account_code_at(accounts[i].clone(), now))
+    }
+    std.json.encode(AccountsResponse { accounts: views })
+}
+
+priv fn cmd_list(cli: Cli) needs { std.sys.Fs, std.sys.Random, std.os.Libc, std.sys.Stdio, std.sys.Clock } fails { AppError } {
+    let (_key, accounts): (str, Vec<Account>) = load_for_cli(cli.clone())?
+    let now: u64 = unix_now()
+    if cli.json {
+        out("${accounts_json(accounts, now)}\n")?
+        return
+    }
+    if accounts.is_empty() {
+        out("no accounts\n")?
+        return
+    }
+    for i in 0..accounts.len() {
+        let view: AccountCode = account_code_at(accounts[i].clone(), now)
+        out("${view.name}\t${view.code}\t${view.remaining}s\n")?
+    }
+}
+
+priv fn cmd_code(cli: Cli) needs { std.sys.Fs, std.sys.Random, std.os.Libc, std.sys.Stdio, std.sys.Clock } fails { AppError } {
+    let (_key, accounts): (str, Vec<Account>) = load_for_cli(cli.clone())?
+    let target: str = positional_arg(cli.clone(), 1u64)
+    let now: u64 = unix_now()
+    if target.is_empty() {
+        if cli.json {
+            out("${accounts_json(accounts, now)}\n")?
+        } else if accounts.is_empty() {
+            out("no accounts\n")?
+        } else {
+            for i in 0..accounts.len() {
+                let view: AccountCode = account_code_at(accounts[i].clone(), now)
+                out("${view.name}\t${view.code}\t${view.remaining}s\n")?
+            }
+        }
+        return
+    }
+    match find_account(accounts.clone(), target.clone()) {
+        .None => fail AppError { message: "account '$target' not found" },
+        .Some(idx) => {
+            let view: AccountCode = account_code_at(accounts[idx].clone(), now)
+            if cli.json {
+                out("${std.json.encode(view)}\n")?
+            } else {
+                out("${view.code}\n")?
+            }
+        },
+    }
+}
+
+priv fn cmd_remove(cli: Cli) needs { std.sys.Fs, std.sys.Random, std.os.Libc, std.sys.Stdio } fails { AppError } {
+    let name: str = positional_arg(cli.clone(), 1u64)
+    if name.is_empty() {
+        fail AppError { message: "usage: totp remove <name>" }
+    }
+    let (key, accounts): (str, Vec<Account>) = load_for_cli(cli.clone())?
+    let idx: u64 = match find_account(accounts.clone(), name.clone()) {
+        .Some(i) => i,
+        .None => fail AppError { message: "account '$name' not found" },
+    }
+    let next: Vec<Account> = []
+    for i in 0..accounts.len() {
+        if i != idx {
+            next.push(accounts[i].clone())
+        }
+    }
+    save_accounts(cli.data_dir.clone(), key, next)?
+    out("removed $name\n")?
+}
+
+priv fn cmd_verify(cli: Cli) -> u8 needs { std.sys.Fs, std.sys.Random, std.os.Libc, std.sys.Stdio, std.sys.Clock } fails { AppError } {
+    let name: str = positional_arg(cli.clone(), 1u64)
+    let candidate: str = positional_arg(cli.clone(), 2u64)
+    if name.is_empty() || candidate.is_empty() {
+        fail AppError { message: "usage: totp verify <name> <code>" }
+    }
+    let (_key, accounts): (str, Vec<Account>) = load_for_cli(cli.clone())?
+    let idx: u64 = match find_account(accounts.clone(), name.clone()) {
+        .Some(i) => i,
+        .None => fail AppError { message: "account '$name' not found" },
+    }
+    let valid: bool = verify_code_at(accounts[idx].clone(), candidate, unix_now())
+    if cli.json {
+        out("${std.json.encode(VerifyResponse { valid, name: name.clone() })}\n")?
+    } else if valid {
+        out("valid\n")?
+    } else {
+        out("invalid\n")?
+    }
+    if valid { 0u8 } else { 1u8 }
+}
+
+priv fn cmd_set_key(cli: Cli) needs { std.sys.Fs, std.sys.Random, std.os.Libc, std.sys.Stdio } fails { AppError } {
+    let new_key: str = positional_arg(cli.clone(), 1u64)
+    if new_key.is_empty() {
+        fail AppError { message: "usage: totp set-key <newkey>" }
+    }
+    let store_exists: bool = try { std.sys.Fs.exists(store_file_path(cli.data_dir.clone()))? } catch { _ => fail AppError { message: "cannot access store file" } }
+    let accounts: Vec<Account> = []
+    if store_exists {
+        let old_key: str = if cli.key is .Some(k) {
+            k.clone()
+        } else {
+            match read_key_file(cli.data_dir.clone())? {
+                .Some(k) => k,
+                .None => fail AppError { message: "existing store requires the current key (pass --key or TOTP_KEY)" },
+            }
+        }
+        accounts = load_accounts(cli.data_dir.clone(), old_key)?
+    }
+    save_accounts(cli.data_dir.clone(), new_key.clone(), accounts)?
+    write_key_file(cli.data_dir.clone(), new_key)?
+    out("access key updated; store re-encrypted with the new key\n")?
+}
+
+priv fn parse_host(host: str) -> u32 fails { AppError } {
+    if host == "0.0.0.0" || host == "*" || host == "any" {
+        return http.ANY_ADDR
+    }
+    if host == "127.0.0.1" || host == "localhost" {
+        return http.LOOPBACK
+    }
+    let parts: Vec<str> = host.split(".")
+    if parts.len() != 4u64 {
+        fail AppError { message: "invalid IPv4 bind address: $host" }
+    }
+    let addr: u32 = 0u32
+    for i in 0..4u64 {
+        let octet: u64 = parse_u64_value(parts[i].clone(), "--host")?
+        if octet > 255u64 {
+            fail AppError { message: "invalid IPv4 bind address: $host" }
+        }
+        addr = (addr << 8u32) | octet.to_u32()
+    }
+    addr
+}
+
+priv fn serve_http(cli: Cli, key: str, accounts: Vec<Account>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Fs, std.sys.Random, std.os.Libc, std.sys.Stdio } fails { AppError } {
+    let addr: u32 = parse_host(cli.host.clone())?
+    let listener = try { http.listen_on(addr, cli.port)? } catch { _ => fail AppError { message: "cannot listen on ${cli.host}:${cli.port}" } }
+    defer { std.sys.Net.close(move listener) ?? () }
+    let signals = try { std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])? } catch { _ => fail AppError { message: "cannot install signal handlers" } }
+    defer { signals.close() ?? () }
+    std.sys.Stdio.eprintln("2FA HTTP server listening on http://${cli.host}:${cli.port}")
+    provide { ApiLayer(cli.data_dir.clone(), key.clone(), accounts.clone()) } {
+        try {
+            http.serve_on_signals(listener, signals, http.ServeOptions {}, |_ms: u64| -> http.TickAction { http.TickAction.Continue })?
+        } catch {
+            _ => fail AppError { message: "HTTP server failed" }
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc } {
+        let args: Vec<str> = std.os.args()
+        let status: u8 = try {
+            run_cli(args)?
+        } catch {
+            AppError { message } => {
+                std.sys.Stdio.eprintln("error: $message")
+                1u8
+            },
+        }
+        status
+    }
+}
+
+priv fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Signals, std.os.Libc } fails { AppError } {
+    let cli: Cli = parse_cli(args)?
+    if cli.help {
+        out(usage())?
+        return 0u8
+    }
+    let cmd: str = positional_arg(cli.clone(), 0u64)
+    if cmd.is_empty() || cmd == "help" {
+        out(usage())?
+        return 0u8
+    }
+    if cmd == "import" {
+        cmd_import(cli)?
+        return 0u8
+    }
+    if cmd == "list" {
+        cmd_list(cli)?
+        return 0u8
+    }
+    if cmd == "code" {
+        cmd_code(cli)?
+        return 0u8
+    }
+    if cmd == "remove" {
+        cmd_remove(cli)?
+        return 0u8
+    }
+    if cmd == "verify" {
+        return cmd_verify(cli)?
+    }
+    if cmd == "set-key" {
+        cmd_set_key(cli)?
+        return 0u8
+    }
+    if cmd == "serve" {
+        let (key, generated): (str, bool) = resolve_key(cli.data_dir.clone(), cli.key.clone())?
+        if generated {
+            std.sys.Stdio.eprintln("generated new access key and saved it to ${key_file_path(cli.data_dir.clone())}:")
+            std.sys.Stdio.eprintln(key.clone())
+        }
+        let accounts: Vec<Account> = load_accounts(cli.data_dir.clone(), key.clone())?
+        serve_http(cli, key, accounts)?
+        return 0u8
+    }
+    fail AppError { message: "unknown command '$cmd' (run `totp help`)" }
+}

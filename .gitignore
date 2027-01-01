@@ -1,0 +1,5 @@
+/2fa-tool
+/data/
+/dist/
+*.tar.gz
+*.zip

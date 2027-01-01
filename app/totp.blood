@@ -1,0 +1,627 @@
+namespace app
+
+/// An error with a human-readable message. Used by all app-level operations.
+@derive(std.Show)
+pub struct AppError {
+    pub message: str,
+}
+
+/// A TOTP account imported from a standard `otpauth://` URI.
+@derive(std.Json, Eq, Show)
+pub struct Account {
+    pub name: str,
+    pub label: str,
+    pub issuer: str,
+    pub secret: str,
+    pub algorithm: str,
+    pub digits: u64,
+    pub period: u64,
+}
+
+/// The decoded fields of an `otpauth://totp/...` URI (without the local account name).
+@derive(std.Json, Eq, Show)
+pub struct ParsedUri {
+    pub label: str,
+    pub issuer: str,
+    pub secret: str,
+    pub algorithm: str,
+    pub digits: u64,
+    pub period: u64,
+}
+
+/// Decodes a base32 secret, ignoring spaces, dashes, newlines and padding.
+pub fn decode_secret(secret: str) -> Vec<u8> fails { AppError } {
+    let raw: Vec<u8> = std.bytes.of_str(secret)
+    let cleaned: Vec<u8> = []
+    for i in 0..raw.len() {
+        let b: u8 = raw[i]
+        if b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 || b == 45u8 || b == 61u8 {
+            {}
+        } else if b >= 97u8 && b <= 122u8 {
+            cleaned.push(b - 32u8)
+        } else {
+            cleaned.push(b)
+        }
+    }
+    if cleaned.is_empty() {
+        fail AppError { message: "empty secret" }
+    }
+    let decoded: Vec<u8> = try {
+        std.enc.base32_decode_vec(cleaned.view_of(), std.enc.Base32.StandardNoPad)?
+    } catch {
+        _ => fail AppError { message: "invalid base32 secret" }
+    }
+    if decoded.is_empty() {
+        fail AppError { message: "empty secret" }
+    }
+    decoded
+}
+
+/// Canonicalizes a base32 secret: uppercase, no spaces or padding.
+pub fn normalize_secret(secret: str) -> str fails { AppError } {
+    let decoded: Vec<u8> = decode_secret(secret)?
+    std.enc.base32_str(decoded.view_of(), std.enc.Base32.StandardNoPad)
+}
+
+priv fn parse_opt_u64(text: str, field: str) -> u64 fails { AppError } {
+    let value: u64 = try { std.num.parse_u64(text)? } catch { _ => fail AppError { message: "invalid $field value" } }
+    value
+}
+
+/// Parses a standard `otpauth://totp/...` URI (works with any TOTP app).
+pub fn parse_uri(uri: str) -> ParsedUri fails { AppError } {
+    let u: std.url.Url = try { std.url.parse(uri)? } catch { _ => fail AppError { message: "invalid otpauth URI" } }
+    if u.scheme != "otpauth" {
+        fail AppError { message: "URI must use the otpauth:// scheme" }
+    }
+    if u.host != "totp" {
+        fail AppError { message: "only otpauth://totp/ is supported" }
+    }
+    let query: str = u.query ?? ""
+    let params: std.url.QueryParams = try { std.url.QueryParams.parse(query)? } catch { _ => fail AppError { message: "invalid otpauth query" } }
+    let secret_view: view str = params.get("secret") ?? ""
+    let secret_owned: str = secret_view.to_owned()
+    if secret_owned.is_empty() {
+        fail AppError { message: "otpauth URI is missing the secret parameter" }
+    }
+    let normalized: str = normalize_secret(secret_owned)?
+    let alg_view: view str = params.get("algorithm") ?? "SHA1"
+    let algorithm: str = std.text.ascii_upper_str(alg_view.to_owned())
+    if algorithm != "SHA1" && algorithm != "SHA256" && algorithm != "SHA512" {
+        fail AppError { message: "unsupported TOTP algorithm (expected SHA1, SHA256 or SHA512)" }
+    }
+    let digits_view: view str = params.get("digits") ?? "6"
+    let digits: u64 = parse_opt_u64(digits_view.to_owned(), "digits")?
+    if digits < 4u64 || digits > 10u64 {
+        fail AppError { message: "digits must be between 4 and 10" }
+    }
+    let period_view: view str = params.get("period") ?? "30"
+    let period: u64 = parse_opt_u64(period_view.to_owned(), "period")?
+    if period == 0u64 || period > 3600u64 {
+        fail AppError { message: "period must be between 1 and 3600" }
+    }
+    let raw_label: str = u.path
+    let raw_trimmed: str = if raw_label.starts_with("/") { raw_label[1..raw_label.len()].clone() } else { raw_label.clone() }
+    let label: str = ""
+    let decoded_ok: bool = try {
+        std.url.decode_segment(raw_trimmed, mut label)?
+        true
+    } catch {
+        _ => false
+    }
+    if !decoded_ok {
+        label.push(raw_trimmed)
+    }
+    let issuer_view: view str = params.get("issuer") ?? ""
+    let issuer: str = issuer_view.to_owned()
+    ParsedUri {
+        label,
+        issuer,
+        secret: normalized,
+        algorithm,
+        digits,
+        period,
+    }
+}
+
+/// Builds an account from an `otpauth://` URI. `name` overrides the label in the URI.
+pub fn account_from_uri(uri: str, name: str) -> Account fails { AppError } {
+    let parsed: ParsedUri = parse_uri(uri)?
+    let chosen: str = if name.is_empty() { parsed.label.clone() } else { name.clone() }
+    if chosen.is_empty() {
+        fail AppError { message: "account name is empty (pass a name or use a labeled otpauth URI)" }
+    }
+    Account {
+        name: chosen,
+        label: parsed.label,
+        issuer: parsed.issuer,
+        secret: parsed.secret,
+        algorithm: parsed.algorithm,
+        digits: parsed.digits,
+        period: parsed.period,
+    }
+}
+
+/// Builds an account from a raw base32 secret.
+pub fn account_from_secret(name: str, secret: str, issuer: str, algorithm: str, digits: u64, period: u64) -> Account fails { AppError } {
+    if name.is_empty() {
+        fail AppError { message: "account name is empty" }
+    }
+    let normalized: str = normalize_secret(secret)?
+    let alg: str = std.text.ascii_upper_str(algorithm)
+    if alg != "SHA1" && alg != "SHA256" && alg != "SHA512" {
+        fail AppError { message: "unsupported TOTP algorithm (expected SHA1, SHA256 or SHA512)" }
+    }
+    if digits < 4u64 || digits > 10u64 {
+        fail AppError { message: "digits must be between 4 and 10" }
+    }
+    if period == 0u64 || period > 3600u64 {
+        fail AppError { message: "period must be between 1 and 3600" }
+    }
+    Account {
+        name: name.clone(),
+        label: name.clone(),
+        issuer: issuer.clone(),
+        secret: normalized,
+        algorithm: alg,
+        digits,
+        period,
+    }
+}
+
+/// The TOTP counter for a Unix timestamp in seconds.
+pub fn totp_counter(unix_seconds: u64, period: u64) -> u64 {
+    unix_seconds / period
+}
+
+/// Seconds remaining in the current TOTP window.
+pub fn totp_remaining(unix_seconds: u64, period: u64) -> u64 {
+    period - (unix_seconds % period)
+}
+
+priv fn counter_bytes(counter: u64) -> Vec<u8> {
+    let data: Vec<u8> = []
+    for i in 0..8u64 {
+        let shift: u64 = (7u64 - i) * 8u64
+        data.push(((counter >> shift) & 0xffu64).to_u8())
+    }
+    data
+}
+
+priv fn format_code(value: u64, digits: u64) -> str {
+    let raw: str = ""
+    std.text.push_u64(mut raw, value)
+    let out: str = ""
+    if raw.len() < digits {
+        for _ in raw.len()..digits {
+            out.push("0")
+        }
+    }
+    out.push(raw)
+    out
+}
+
+priv fn pow10(digits: u64) -> u64 {
+    let v: u64 = 1u64
+    for _ in 0..digits {
+        v *= 10u64
+    }
+    v
+}
+
+/// Computes the TOTP code for an account at a Unix timestamp in seconds.
+pub fn totp_code_at(account: Account, unix_seconds: u64) -> str fails { AppError } {
+    let key: Vec<u8> = decode_secret(account.secret)?
+    let counter: u64 = totp_counter(unix_seconds, account.period)
+    let data: Vec<u8> = counter_bytes(counter)
+    let mac: Vec<u8> = if account.algorithm == "SHA256" {
+        std.slice.to_vec(std.crypto.hmac_sha256(key.view_of(), data.view_of()))
+    } else if account.algorithm == "SHA512" {
+        std.slice.to_vec(std.crypto.hmac_sha512(key.view_of(), data.view_of()))
+    } else {
+        std.slice.to_vec(std.crypto.hmac_sha1(key.view_of(), data.view_of()))
+    }
+    if mac.len() < 20u64 {
+        fail AppError { message: "HMAC result too short" }
+    }
+    let offset: u64 = (mac[mac.len() - 1u64] & 0x0fu8).to_u64()
+    if offset + 4u64 > mac.len() {
+        fail AppError { message: "invalid HMAC offset" }
+    }
+    let b0: u64 = (mac[offset] & 0x7fu8).to_u64()
+    let b1: u64 = mac[offset + 1u64].to_u64()
+    let b2: u64 = mac[offset + 2u64].to_u64()
+    let b3: u64 = mac[offset + 3u64].to_u64()
+    let binary: u64 = (b0 << 24u64) | (b1 << 16u64) | (b2 << 8u64) | b3
+    let modulus: u64 = pow10(account.digits)
+    format_code(binary % modulus, account.digits)
+}
+
+priv fn code_matches_at(account: Account, candidate: str, unix_seconds: u64) -> bool {
+    let expected: str = match (try { totp_code_at(account, unix_seconds)? }) {
+        .Ok(code) => code,
+        .Err(_) => return false,
+    }
+    std.crypto.ct_eq(std.bytes.of_str(expected).view_of(), std.bytes.of_str(candidate).view_of())
+}
+
+/// Checks a candidate code against the current window, accepting one step of clock skew.
+pub fn verify_code_at(account: Account, candidate: str, unix_seconds: u64) -> bool {
+    if code_matches_at(account, candidate, unix_seconds) {
+        return true
+    }
+    if unix_seconds >= account.period && code_matches_at(account, candidate, unix_seconds - account.period) {
+        return true
+    }
+    code_matches_at(account, candidate, unix_seconds + account.period)
+}
+
+
+/// Compatibility with the Google Authenticator export format:
+/// converts an `otpauth-migration://offline?data=...` URI (protobuf payload)
+/// into one or more standard TOTP accounts.
+pub fn accounts_from_uri(uri: str, name: str) -> Vec<Account> fails { AppError } {
+    if uri.starts_with("otpauth-migration://") {
+        let list: Vec<Account> = parse_migration_uri(uri)?
+        if list.is_empty() {
+            fail AppError { message: "migration URI contains no TOTP accounts" }
+        }
+        if !name.is_empty() {
+            if list.len() != 1u64 {
+                fail AppError { message: "--name cannot be used with a migration URI containing multiple accounts" }
+            }
+            let first: Account = list[0].clone()
+            return [Account {
+                name: name.clone(),
+                label: first.label.clone(),
+                issuer: first.issuer.clone(),
+                secret: first.secret.clone(),
+                algorithm: first.algorithm.clone(),
+                digits: first.digits,
+                period: first.period,
+            }]
+        }
+        return list
+    }
+    let acct: Account = account_from_uri(uri, name)?
+    return [acct]
+}
+
+priv fn migration_data_bytes(uri: str) -> Vec<u8> fails { AppError } {
+    let idx: u64 = match (try { uri.find("data=")? }) {
+        .Ok(i) => i,
+        .Err(_) => fail AppError { message: "migration URI is missing the data parameter" },
+    }
+    let rest: str = uri[idx + 5u64..uri.len()].clone()
+    let end: u64 = match (try { rest.find("&")? }) {
+        .Ok(i) => i,
+        .Err(_) => rest.len(),
+    }
+    let encoded: str = rest[0..end].clone()
+    let decoded: Vec<u8> = try {
+        std.enc.percent_decode_bytes(std.bytes.of_str(encoded).view_of())?
+    } catch {
+        _ => fail AppError { message: "invalid percent-encoding in migration data" }
+    }
+    let normalized: Vec<u8> = []
+    for i in 0..decoded.len() {
+        let b: u8 = decoded[i]
+        if b == 45u8 {
+            normalized.push(43u8)
+        } else if b == 95u8 {
+            normalized.push(47u8)
+        } else if b == 61u8 || b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 {
+            {}
+        } else {
+            normalized.push(b)
+        }
+    }
+    let rem: u64 = normalized.len() % 4u64
+    if rem == 1u64 {
+        fail AppError { message: "invalid base64 migration data" }
+    }
+    if rem == 2u64 {
+        normalized.push(61u8)
+        normalized.push(61u8)
+    } else if rem == 3u64 {
+        normalized.push(61u8)
+    }
+    let raw: Vec<u8> = try {
+        std.enc.base64_decode_vec(normalized.view_of(), std.enc.Base64.Standard)?
+    } catch {
+        _ => fail AppError { message: "invalid base64 migration data" }
+    }
+    raw
+}
+
+priv fn read_varint(data: [u8], at: u64) -> (u64, u64) fails { AppError } {
+    let i: u64 = at
+    let value: u64 = 0u64
+    let shift: u64 = 0u64
+    let count: u64 = 0u64
+    loop {
+        if i >= data.len() {
+            fail AppError { message: "truncated protobuf varint in migration data" }
+        }
+        let b: u8 = data[i]
+        i += 1u64
+        value = value | ((b & 0x7fu8).to_u64() << shift)
+        if (b & 0x80u8) == 0u8 {
+            return (value, i)
+        }
+        shift += 7u64
+        count += 1u64
+        if count >= 10u64 {
+            fail AppError { message: "protobuf varint too long in migration data" }
+        }
+    }
+}
+
+priv fn parse_migration_account(data: Vec<u8>) -> Option<Account> fails { AppError } {
+    let secret: Vec<u8> = []
+    let account_name: str = ""
+    let issuer: str = ""
+    let algorithm: u64 = 0u64
+    let digits: u64 = 0u64
+    let account_type: u64 = 0u64
+    let at: u64 = 0u64
+    loop {
+        if at >= data.len() {
+            break
+        }
+        let (tag, next_at): (u64, u64) = read_varint(data.view_of(), at)?
+        at = next_at
+        let field_num: u64 = tag >> 3u64
+        let wire: u64 = tag & 7u64
+        if wire == 0u64 {
+            let (val, na): (u64, u64) = read_varint(data.view_of(), at)?
+            at = na
+            if field_num == 4u64 {
+                algorithm = val
+            } else if field_num == 5u64 {
+                digits = val
+            } else if field_num == 6u64 {
+                account_type = val
+            }
+        } else if wire == 2u64 {
+            let (len, na): (u64, u64) = read_varint(data.view_of(), at)?
+            at = na
+            if at + len > data.len() {
+                fail AppError { message: "truncated protobuf field in migration data" }
+            }
+            let end: u64 = at + len
+            if field_num == 1u64 {
+                secret = std.slice.to_vec(data.view_of()[at..end])
+            } else if field_num == 2u64 {
+                let text: str = try {
+                    std.bytes.to_str(data.view_of()[at..end])?
+                } catch {
+                    _ => fail AppError { message: "invalid UTF-8 account name in migration data" }
+                }
+                account_name = text
+            } else if field_num == 3u64 {
+                let text: str = try {
+                    std.bytes.to_str(data.view_of()[at..end])?
+                } catch {
+                    _ => fail AppError { message: "invalid UTF-8 issuer in migration data" }
+                }
+                issuer = text
+            }
+            at = end
+        } else if wire == 1u64 {
+            if at + 8u64 > data.len() {
+                fail AppError { message: "truncated protobuf field in migration data" }
+            }
+            at += 8u64
+        } else if wire == 5u64 {
+            if at + 4u64 > data.len() {
+                fail AppError { message: "truncated protobuf field in migration data" }
+            }
+            at += 4u64
+        } else {
+            fail AppError { message: "unsupported protobuf wire type in migration data" }
+        }
+    }
+    let kind: u64 = if account_type == 0u64 { 2u64 } else { account_type }
+    if kind != 2u64 {
+        return .None
+    }
+    if secret.is_empty() {
+        fail AppError { message: "migration account is missing its secret" }
+    }
+    let alg_num: u64 = if algorithm == 0u64 { 1u64 } else { algorithm }
+    let alg: str = if alg_num == 1u64 {
+        "SHA1"
+    } else if alg_num == 2u64 {
+        "SHA256"
+    } else if alg_num == 3u64 {
+        "SHA512"
+    } else {
+        fail AppError { message: "unsupported TOTP algorithm in migration data" }
+    }
+    let digit_count: u64 = if digits == 0u64 || digits == 1u64 {
+        6u64
+    } else if digits == 2u64 {
+        8u64
+    } else {
+        fail AppError { message: "unsupported digit count in migration data" }
+    }
+    let label: str = if issuer.is_empty() {
+        account_name.clone()
+    } else if account_name.starts_with("$issuer:") {
+        account_name.clone()
+    } else if account_name.is_empty() {
+        issuer.clone()
+    } else {
+        "${issuer}:${account_name}"
+    }
+    if label.is_empty() {
+        fail AppError { message: "migration account has no name" }
+    }
+    let encoded_secret: str = std.enc.base32_str(secret.view_of(), std.enc.Base32.StandardNoPad)
+    return .Some(Account {
+        name: label.clone(),
+        label,
+        issuer,
+        secret: encoded_secret,
+        algorithm: alg,
+        digits: digit_count,
+        period: 30u64,
+    })
+}
+
+pub fn parse_migration_uri(uri: str) -> Vec<Account> fails { AppError } {
+    if !uri.starts_with("otpauth-migration://") {
+        fail AppError { message: "not an otpauth-migration:// URI" }
+    }
+    let bytes: Vec<u8> = migration_data_bytes(uri)?
+    let accounts: Vec<Account> = []
+    let at: u64 = 0u64
+    loop {
+        if at >= bytes.len() {
+            break
+        }
+        let (tag, next_at): (u64, u64) = read_varint(bytes.view_of(), at)?
+        at = next_at
+        let field_num: u64 = tag >> 3u64
+        let wire: u64 = tag & 7u64
+        if wire == 0u64 {
+            let (_val, na): (u64, u64) = read_varint(bytes.view_of(), at)?
+            at = na
+        } else if wire == 2u64 {
+            let (len, na): (u64, u64) = read_varint(bytes.view_of(), at)?
+            at = na
+            if at + len > bytes.len() {
+                fail AppError { message: "truncated protobuf field in migration data" }
+            }
+            let end: u64 = at + len
+            if field_num == 1u64 {
+                let payload: Vec<u8> = std.slice.to_vec(bytes.view_of()[at..end])
+                let parsed: Option<Account> = parse_migration_account(payload)?
+                if parsed is .Some(acc) {
+                    accounts.push(acc)
+                }
+            }
+            at = end
+        } else if wire == 1u64 {
+            if at + 8u64 > bytes.len() {
+                fail AppError { message: "truncated protobuf field in migration data" }
+            }
+            at += 8u64
+        } else if wire == 5u64 {
+            if at + 4u64 > bytes.len() {
+                fail AppError { message: "truncated protobuf field in migration data" }
+            }
+            at += 4u64
+        } else {
+            fail AppError { message: "unsupported protobuf wire type in migration data" }
+        }
+    }
+    accounts
+}
+
+test "parses migration export uri" {
+    let uri: str = "otpauth-migration://offline?data=CjgKFDEyMzQ1Njc4OTAxMjM0NTY3ODkwEhFhbGljZUBleGFtcGxlLmNvbRoHRXhhbXBsZSABKAEwAhABGAEgACh7"
+    let accounts: Vec<Account> = parse_migration_uri(uri)?
+    assert accounts.len() == 1u64
+    assert accounts[0].name == "Example:alice@example.com"
+    assert accounts[0].label == "Example:alice@example.com"
+    assert accounts[0].issuer == "Example"
+    assert accounts[0].secret == "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+    assert accounts[0].algorithm == "SHA1"
+    assert accounts[0].digits == 6u64
+    assert accounts[0].period == 30u64
+}
+
+test "accounts_from_uri supports migration and otpauth" {
+    let migration: str = "otpauth-migration://offline?data=CjgKFDEyMzQ1Njc4OTAxMjM0NTY3ODkwEhFhbGljZUBleGFtcGxlLmNvbRoHRXhhbXBsZSABKAEwAhABGAEgACh7"
+    let migrated: Vec<Account> = accounts_from_uri(migration, "custom")?
+    assert migrated.len() == 1u64
+    assert migrated[0].name == "custom"
+    let single: Vec<Account> = accounts_from_uri("otpauth://totp/demo?secret=JBSWY3DPEHPK3PXP", "")?
+    assert single.len() == 1u64
+    assert single[0].name == "demo"
+}
+
+test "parses standard otpauth uri" {
+    let uri: str = "otpauth://totp/GitHub:alice%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=GitHub&algorithm=SHA1&digits=6&period=30"
+    let parsed: ParsedUri = parse_uri(uri)?
+    assert parsed.label == "GitHub:alice@example.com"
+    assert parsed.issuer == "GitHub"
+    assert parsed.secret == "JBSWY3DPEHPK3PXP"
+    assert parsed.algorithm == "SHA1"
+    assert parsed.digits == 6u64
+    assert parsed.period == 30u64
+}
+
+test "normalizes lower case and spaced base32 secret" {
+    let norm: str = normalize_secret("jbsw y3dp ehpk 3pxp")?
+    assert norm == "JBSWY3DPEHPK3PXP"
+}
+
+test "rejects malformed base32 secret" {
+    let failed: bool = try {
+        let _s: str = normalize_secret("not!base32")?
+        false
+    } catch {
+        AppError { .. } => true,
+    }
+    assert failed
+}
+
+test "totp matches RFC 6238 sha1 vector" {
+    let acct: Account = Account {
+        name: "rfc",
+        label: "rfc",
+        issuer: "",
+        secret: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+        algorithm: "SHA1",
+        digits: 8u64,
+        period: 30u64,
+    }
+    assert totp_code_at(acct, 59u64)? == "94287082"
+    assert totp_code_at(acct, 1111111109u64)? == "07081804"
+}
+
+test "totp matches RFC 6238 sha256 vector" {
+    let acct: Account = Account {
+        name: "rfc256",
+        label: "rfc256",
+        issuer: "",
+        secret: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZA",
+        algorithm: "SHA256",
+        digits: 8u64,
+        period: 30u64,
+    }
+    assert totp_code_at(acct, 59u64)? == "46119246"
+}
+
+test "totp matches RFC 6238 sha512 vector" {
+    let acct: Account = Account {
+        name: "rfc512",
+        label: "rfc512",
+        issuer: "",
+        secret: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNA",
+        algorithm: "SHA512",
+        digits: 8u64,
+        period: 30u64,
+    }
+    assert totp_code_at(acct, 59u64)? == "90693936"
+}
+
+test "verify accepts current and adjacent windows" {
+    let acct: Account = Account {
+        name: "rfc",
+        label: "rfc",
+        issuer: "",
+        secret: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+        algorithm: "SHA1",
+        digits: 8u64,
+        period: 30u64,
+    }
+    let now: u64 = 120u64
+    let code: str = totp_code_at(acct, now)?
+    assert verify_code_at(acct, code, now)
+    assert verify_code_at(acct, code, now + 30u64)
+    assert !verify_code_at(acct, "00000000", now)
+}
