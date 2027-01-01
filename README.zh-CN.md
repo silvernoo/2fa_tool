@@ -74,7 +74,14 @@ docker buildx build --platform linux/amd64,linux/arm64 \
 - `macos-x64`
 - `windows-x86_64`
 
-工作流会把 `.tar.gz` / `.zip` 压缩包和 `SHA256SUMS.txt` 发布到 GitHub Release。也可以在 **Actions → Release → Run workflow** 中手动输入 tag（例如 `v0.1.0`）触发。
+工作流会把 `.tar.gz` / `.zip` 压缩包和 `SHA256SUMS.txt` 发布到 GitHub Release，同时构建并推送多架构 Docker 镜像（`linux/amd64` + `linux/arm64`）到 GitHub Container Registry：
+
+```sh
+docker pull ghcr.io/silvernoo/2fa-tool:latest
+# 或指定版本：ghcr.io/silvernoo/2fa-tool:v0.1.3 / 0.1.3
+```
+
+也可以在 **Actions → Release → Run workflow** 中手动输入 tag（例如 `v0.1.0`）触发。
 
 ```sh
 git tag v0.1.0

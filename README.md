@@ -79,7 +79,14 @@ Pushing a tag matching `v*` triggers `.github/workflows/release.yml`, which runs
 - `macos-x64`
 - `windows-x86_64`
 
-The workflow publishes `.tar.gz`/`.zip` archives plus `SHA256SUMS.txt` to the GitHub Release. You can also run it manually from **Actions → Release → Run workflow** with a tag such as `v0.1.0`.
+The workflow publishes `.tar.gz`/`.zip` archives plus `SHA256SUMS.txt` to the GitHub Release. It also builds and pushes a multi-architecture Docker image (`linux/amd64` + `linux/arm64`) to GitHub Container Registry:
+
+```sh
+docker pull ghcr.io/silvernoo/2fa-tool:latest
+# or pin a release: ghcr.io/silvernoo/2fa-tool:v0.1.3 / 0.1.3
+```
+
+You can also run it manually from **Actions → Release → Run workflow** with a tag such as `v0.1.0`.
 
 ```sh
 git tag v0.1.0
