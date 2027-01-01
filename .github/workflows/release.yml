@@ -314,9 +314,10 @@ jobs:
     needs: [build, docker-manifest]
     runs-on: ubuntu-24.04
     steps:
-      - name: Download all build artifacts
+      - name: Download binary build artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: 2fa-tool-*
           path: release
           merge-multiple: true
 
