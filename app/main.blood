@@ -459,7 +459,7 @@ pub fn main() -> u8 {
                     }
                     let accounts: Vec<Account> = load_accounts(cli.data_dir.clone(), key.clone())?
                     let api_data_dir: str = cli.data_dir.clone()
-                    provide { ApiLayer(api_data_dir, key, accounts) } {
+                    provide { std.Unsafe, ApiLayer(api_data_dir, key, accounts) } {
                         serve_http(cli)?
                     }
                     0u8
