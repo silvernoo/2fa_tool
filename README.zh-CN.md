@@ -9,10 +9,10 @@
 
 - 纯本地离线解码二维码图片导入（PNG/JPEG/GIF/WebP/BMP/TIFF/QOI/PPM/TGA），不调用任何第三方扫码软件或在线服务
 - 同时支持直接导入二维码文本：标准 `otpauth://totp/...`（所有 TOTP 应用通用）；额外兼容 Google Authenticator 的导出格式 `otpauth-migration://offline?data=...`（可一次导入多个账号，HOTP 账号会跳过）；也支持 stdin 或直接导入 Base32 secret
-- 命令行查询/校验/删除账号，设置/更换访问 key（`set-key` 会用新 key 重新加密密钥库）
+- 命令行查询/校验/删除账号，设置/更换访问 key。所有 CLI 命令都会以隐藏输入方式提示输入访问 key 并验证（不接受 `--key`、环境变量或位置参数传 key）；`set-key` 会提示输入当前 key 和新 key，并用新 key 重新加密密钥库
 - HTTP API 同样需要 key 认证：`Authorization: Bearer <key>` 或 `X-API-Key: <key>`
 - 密钥库使用 **Argon2id (19 MiB, t=2, p=1) + AES-256-GCM** 加密，随机 salt/nonce，原子写入且权限为 `0600`
-- 首次启动时如果既没有 `--key`/`TOTP_KEY`，也没有 `$TOTP_DATA_DIR/key`，自动生成 256-bit 随机 key 并保存到 `$TOTP_DATA_DIR/key`，同时在日志中打印一次
+- `serve` 首次启动时如果 `$TOTP_DATA_DIR/key` 不存在，自动生成 256-bit 随机 key 并保存到 `$TOTP_DATA_DIR/key`（权限 0600），同时在日志中打印一次；本地 CLI 首次使用空数据目录时会提示设置新访问 key
 - Docker 多阶段构建，运行时镜像只包含编译好的二进制；默认非 root（UID 10001）运行
 
 > 说明：二维码图片在本进程内解码（内置纯 Blood QR 解码器，支持旋转、反色、透明背景、JPEG 压缩及 Reed-Solomon 纠错），密钥不会离开本机。
@@ -35,17 +35,18 @@ docker logs 2fa
 docker exec 2fa cat /data/key
 
 # 直接从二维码图片导入（推荐：全程离线，不经过第三方扫码工具）
+# 注意：必须加 -it 给 CLI 一个 TTY，才能以隐藏输入方式提示输入访问 key。
 docker cp qr.png 2fa:/tmp/qr.png
-docker exec 2fa /usr/local/bin/2fa-tool import --image /tmp/qr.png
+docker exec -it 2fa /usr/local/bin/2fa-tool import --image /tmp/qr.png
 docker exec 2fa rm /tmp/qr.png
 
 # 也可以导入二维码文本内容（stdin 同样支持）
-docker exec 2fa /usr/local/bin/2fa-tool import \
+docker exec -it 2fa /usr/local/bin/2fa-tool import \
   'otpauth://totp/GitHub:alice%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=GitHub&algorithm=SHA1&digits=6&period=30'
 
-# 查看当前验证码
-docker exec 2fa /usr/local/bin/2fa-tool list
-docker exec 2fa /usr/local/bin/2fa-tool code 'GitHub:alice@example.com'
+# 查看当前验证码（提示 Access key 时输入 docker logs 2fa 或 cat /data/key 里的 key）
+docker exec -it 2fa /usr/local/bin/2fa-tool list
+docker exec -it 2fa /usr/local/bin/2fa-tool code 'GitHub:alice@example.com'
 ```
 
 如果使用宿主机目录挂载而不是 named volume，请确保 UID 10001 可写：
@@ -87,17 +88,17 @@ git push origin v0.1.0
 | 变量 | 默认值 | 说明 |
 |---|---|---|
 | `TOTP_DATA_DIR` | 本地 `./data`，容器内 `/data` | 数据目录，存放 `key` 与加密的 `store.json` |
-| `TOTP_KEY` | 无 | 访问 key；显式指定时优先于 key 文件，不会改写 key 文件 |
 | `TOTP_HOST` / `--host` | `0.0.0.0` | HTTP 监听地址，支持 IPv4/`localhost` |
 | `TOTP_PORT` / `--port` | `8080` | HTTP 监听端口 |
 
-Key 解析顺序：`--key <KEY>` > `TOTP_KEY` > `$TOTP_DATA_DIR/key` > 自动生成并写入 `$TOTP_DATA_DIR/key`。
-命令行操作同样必须持有正确 key（否则解密失败）。
+服务端 key 解析：`$TOTP_DATA_DIR/key` 存在则使用；否则 `serve` 首次启动时自动生成并写入。
+
+CLI 操作始终以隐藏输入方式提示输入访问 key，并先验证 key 再解密。不支持 `--key`、`TOTP_KEY` 或位置参数传 key；需要交互式终端（Docker 中请使用 `docker exec -it`）。
 
 ## 命令行用法
 
 ```sh
-2fa-tool [--data-dir DIR] [--key KEY] <command> [args]
+2fa-tool [--data-dir DIR] <command> [args]
 ```
 
 ### 导入账号
@@ -148,11 +149,8 @@ cat qr-payload.txt | 2fa-tool import - --name work
 ### 设置 / 更换访问 key
 
 ```sh
-# 用新 key 重新加密现有密钥库，并更新 $TOTP_DATA_DIR/key
-2fa-tool set-key 'my-new-strong-key'
-
-# 旧 key 不在 key 文件里时显式传入
-2fa-tool --key 'old-key' set-key 'my-new-strong-key'
+# 依次隐藏提示：Current access key -> New access key -> Confirm new access key
+2fa-tool set-key
 ```
 
 ## HTTP API

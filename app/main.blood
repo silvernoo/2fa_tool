@@ -2,7 +2,6 @@ namespace app
 
 struct Cli {
     data_dir: str,
-    key: Option<str>,
     json: bool,
     help: bool,
     host: str,
@@ -24,7 +23,7 @@ priv fn usage() -> str {
     s.push("2fa-tool - TOTP (RFC 6238 / otpauth) CLI and HTTP server\n")
     s.push("\n")
     s.push("Usage:\n")
-    s.push("  totp [--data-dir DIR] [--key KEY] <command> [args]\n")
+    s.push("  totp [--data-dir DIR] <command> [args]\n")
     s.push("\n")
     s.push("Commands:\n")
     s.push("  serve [--host 0.0.0.0] [--port 8080]   Start authenticated HTTP API\n")
@@ -36,17 +35,17 @@ priv fn usage() -> str {
     s.push("  code <name> [--json]                   Show the current code for an account\n")
     s.push("  verify <name> <code> [--json]          Verify a code (exit 0 when valid)\n")
     s.push("  remove <name>                          Delete an account\n")
-    s.push("  set-key <newkey>                       Re-encrypt the store with a new access key\n")
+    s.push("  set-key                                Prompt for current/new key and re-encrypt store\n")
     s.push("  help                                   Show this help\n")
     s.push("\n")
     s.push("Options:\n")
     s.push("  --data-dir DIR   Data directory (default $$TOTP_DATA_DIR or ./data)\n")
-    s.push("  --key KEY        Access key (default $$TOTP_KEY, else DIR/key)\n")
     s.push("  --json           JSON output where supported\n")
     s.push("  --force          Replace an existing account on import\n")
     s.push("\n")
-    s.push("On first start, if no key is configured, a secure random key is generated\n")
-    s.push("and saved to DIR/key (mode 0600), then printed once to stderr.\n")
+    s.push("CLI commands prompt for the access key with hidden input; keys are never\n")
+    s.push("accepted as command-line arguments. On server first start without DIR/key,\n")
+    s.push("a secure random key is generated and saved to DIR/key (mode 0600).\n")
     s
 }
 
@@ -70,13 +69,11 @@ priv fn parse_u16_value(text: str, option: str) -> u16 fails { AppError } {
 
 priv fn parse_cli(args: Vec<str>) -> Cli needs { std.sys.Env } fails { AppError } {
     let data_dir: str = std.sys.Env.var("TOTP_DATA_DIR") ?? "./data"
-    let env_key: Option<str> = std.sys.Env.var("TOTP_KEY")
     let env_host: str = std.sys.Env.var("TOTP_HOST") ?? "0.0.0.0"
     let env_port_text: Option<str> = std.sys.Env.var("TOTP_PORT")
     let env_port: u16 = if env_port_text is .Some(v) { parse_u16_value(v.clone(), "TOTP_PORT")? } else { 8080u16 }
     let cli = Cli {
         data_dir,
-        key: env_key,
         json: false,
         help: false,
         host: env_host,
@@ -105,11 +102,7 @@ priv fn parse_cli(args: Vec<str>) -> Cli needs { std.sys.Env } fails { AppError 
             }
             cli.data_dir = args[i].clone()
         } else if a == "--key" {
-            i += 1u64
-            if i >= args.len() {
-                fail AppError { message: "--key requires a value" }
-            }
-            cli.key = .Some(args[i].clone())
+            fail AppError { message: "--key is not supported; run interactively and enter the access key at the password prompt" }
         } else if a == "--name" {
             i += 1u64
             if i >= args.len() {
@@ -186,14 +179,59 @@ priv fn parse_cli(args: Vec<str>) -> Cli needs { std.sys.Env } fails { AppError 
     cli
 }
 
-priv fn load_for_cli(cli: Cli) -> (str, Vec<Account>) needs { std.sys.Fs, std.sys.Random, std.os.Libc, std.sys.Stdio } fails { AppError } {
-    let (key, generated): (str, bool) = resolve_key(cli.data_dir.clone(), cli.key)?
-    if generated {
-        std.sys.Stdio.eprintln("generated new access key and saved it to ${key_file_path(cli.data_dir.clone())}:")
-        std.sys.Stdio.eprintln(key.clone())
+priv fn prompt_secret(label: str) -> str needs { std.sys.Stdio, std.sys.Tty } fails { AppError } {
+    let raw = try {
+        std.sys.Tty.prompt_no_echo(label, 4096u64)?
+    } catch {
+        _ => fail AppError { message: "cannot read password from terminal (run in an interactive TTY)" }
     }
-    let accounts: Vec<Account> = load_accounts(cli.data_dir.clone(), key)?
-    (key, accounts)
+    let text: str = try {
+        std.bytes.to_str(raw.view_of())?
+    } catch {
+        _ => fail AppError { message: "access key is not valid UTF-8" }
+    }
+    text
+}
+
+priv fn authenticate_cli(data_dir: str) -> (str, Vec<Account>) needs { std.sys.Fs, std.os.Libc, std.sys.Stdio, std.sys.Tty } fails { AppError } {
+    let stored_opt: Option<str> = read_key_file(data_dir.clone())?
+    if stored_opt is .Some(stored) {
+        let entered: str = prompt_secret("Access key: ")?
+        if !key_matches(stored, entered.clone()) {
+            fail AppError { message: "invalid access key" }
+        }
+        let accounts: Vec<Account> = try {
+            load_accounts(data_dir.clone(), entered.clone())?
+        } catch {
+            AppError { .. } => fail AppError { message: "invalid access key or corrupted store" }
+        }
+        return (entered, accounts)
+    }
+    let store_path: str = store_file_path(data_dir.clone())
+    let store_exists: bool = try { std.sys.Fs.exists(store_path)? } catch { _ => fail AppError { message: "cannot access store file" } }
+    if store_exists {
+        let entered: str = prompt_secret("Access key: ")?
+        let accounts: Vec<Account> = try {
+            load_accounts(data_dir.clone(), entered.clone())?
+        } catch {
+            AppError { .. } => fail AppError { message: "invalid access key or corrupted store" }
+        }
+        return (entered, accounts)
+    }
+    let k1: str = prompt_secret("No access key configured. Set a new access key: ")?
+    let k2: str = prompt_secret("Confirm access key: ")?
+    if k1.is_empty() {
+        fail AppError { message: "access key must not be empty" }
+    }
+    if k1 != k2 {
+        fail AppError { message: "access keys do not match" }
+    }
+    write_key_file(data_dir.clone(), k1.clone())?
+    (k1, [])
+}
+
+priv fn load_for_cli(cli: Cli) -> (str, Vec<Account>) needs { std.sys.Fs, std.os.Libc, std.sys.Stdio, std.sys.Tty } fails { AppError } {
+    authenticate_cli(cli.data_dir)?
 }
 
 priv fn positional_arg(cli: Cli, idx: u64) -> str {
@@ -218,7 +256,7 @@ priv fn decode_qr_file(path: str) -> str needs { std.sys.Fs } fails { AppError }
     decode_qr_image(bytes.view_of())?
 }
 
-priv fn cmd_import(cli: Cli) needs { std.sys.Fs, std.sys.Random, std.os.Libc, std.sys.Stdio } fails { AppError } {
+priv fn cmd_import(cli: Cli) needs { std.sys.Fs, std.sys.Random, std.os.Libc, std.sys.Stdio, std.sys.Tty } fails { AppError } {
     let (key, accounts): (str, Vec<Account>) = load_for_cli(cli.clone())?
     let created: Vec<Account> = if !cli.secret.is_empty() {
         let chosen_name: str = if !cli.name.is_empty() { cli.name.clone() } else { positional_arg(cli.clone(), 1u64) }
@@ -290,7 +328,7 @@ priv fn accounts_json(accounts: Vec<Account>, now: u64) -> str {
     std.json.encode(AccountsResponse { accounts: views })
 }
 
-priv fn cmd_list(cli: Cli) needs { std.sys.Fs, std.sys.Random, std.os.Libc, std.sys.Stdio, std.sys.Clock } fails { AppError } {
+priv fn cmd_list(cli: Cli) needs { std.sys.Fs, std.os.Libc, std.sys.Stdio, std.sys.Tty, std.sys.Clock } fails { AppError } {
     let (_key, accounts): (str, Vec<Account>) = load_for_cli(cli.clone())?
     let now: u64 = unix_now()
     if cli.json {
@@ -307,7 +345,7 @@ priv fn cmd_list(cli: Cli) needs { std.sys.Fs, std.sys.Random, std.os.Libc, std.
     }
 }
 
-priv fn cmd_code(cli: Cli) needs { std.sys.Fs, std.sys.Random, std.os.Libc, std.sys.Stdio, std.sys.Clock } fails { AppError } {
+priv fn cmd_code(cli: Cli) needs { std.sys.Fs, std.os.Libc, std.sys.Stdio, std.sys.Tty, std.sys.Clock } fails { AppError } {
     let (_key, accounts): (str, Vec<Account>) = load_for_cli(cli.clone())?
     let target: str = positional_arg(cli.clone(), 1u64)
     let now: u64 = unix_now()
@@ -337,7 +375,7 @@ priv fn cmd_code(cli: Cli) needs { std.sys.Fs, std.sys.Random, std.os.Libc, std.
     }
 }
 
-priv fn cmd_remove(cli: Cli) needs { std.sys.Fs, std.sys.Random, std.os.Libc, std.sys.Stdio } fails { AppError } {
+priv fn cmd_remove(cli: Cli) needs { std.sys.Fs, std.sys.Random, std.os.Libc, std.sys.Stdio, std.sys.Tty } fails { AppError } {
     let name: str = positional_arg(cli.clone(), 1u64)
     if name.is_empty() {
         fail AppError { message: "usage: totp remove <name>" }
@@ -357,7 +395,7 @@ priv fn cmd_remove(cli: Cli) needs { std.sys.Fs, std.sys.Random, std.os.Libc, st
     out("removed $name\n")?
 }
 
-priv fn cmd_verify(cli: Cli) -> u8 needs { std.sys.Fs, std.sys.Random, std.os.Libc, std.sys.Stdio, std.sys.Clock } fails { AppError } {
+priv fn cmd_verify(cli: Cli) -> u8 needs { std.sys.Fs, std.os.Libc, std.sys.Stdio, std.sys.Tty, std.sys.Clock } fails { AppError } {
     let name: str = positional_arg(cli.clone(), 1u64)
     let candidate: str = positional_arg(cli.clone(), 2u64)
     if name.is_empty() || candidate.is_empty() {
@@ -379,23 +417,40 @@ priv fn cmd_verify(cli: Cli) -> u8 needs { std.sys.Fs, std.sys.Random, std.os.Li
     if valid { 0u8 } else { 1u8 }
 }
 
-priv fn cmd_set_key(cli: Cli) needs { std.sys.Fs, std.sys.Random, std.os.Libc, std.sys.Stdio } fails { AppError } {
-    let new_key: str = positional_arg(cli.clone(), 1u64)
-    if new_key.is_empty() {
-        fail AppError { message: "usage: totp set-key <newkey>" }
+priv fn cmd_set_key(cli: Cli) needs { std.sys.Fs, std.sys.Random, std.os.Libc, std.sys.Stdio, std.sys.Tty } fails { AppError } {
+    if !positional_arg(cli.clone(), 1u64).is_empty() {
+        fail AppError { message: "do not pass the new key as an argument; you will be prompted to enter it" }
     }
+    let stored_opt: Option<str> = read_key_file(cli.data_dir.clone())?
     let store_exists: bool = try { std.sys.Fs.exists(store_file_path(cli.data_dir.clone()))? } catch { _ => fail AppError { message: "cannot access store file" } }
     let accounts: Vec<Account> = []
-    if store_exists {
-        let old_key: str = if cli.key is .Some(k) {
-            k.clone()
-        } else {
-            match read_key_file(cli.data_dir.clone())? {
-                .Some(k) => k,
-                .None => fail AppError { message: "existing store requires the current key (pass --key or TOTP_KEY)" },
+    if stored_opt is .Some(stored) {
+        let old_key: str = prompt_secret("Current access key: ")?
+        if !key_matches(stored, old_key.clone()) {
+            fail AppError { message: "invalid access key" }
+        }
+        if store_exists {
+            accounts = try {
+                load_accounts(cli.data_dir.clone(), old_key.clone())?
+            } catch {
+                AppError { .. } => fail AppError { message: "invalid access key or corrupted store" }
             }
         }
-        accounts = load_accounts(cli.data_dir.clone(), old_key)?
+    } else if store_exists {
+        let old_key: str = prompt_secret("Current access key: ")?
+        accounts = try {
+            load_accounts(cli.data_dir.clone(), old_key)?
+        } catch {
+            AppError { .. } => fail AppError { message: "invalid access key or corrupted store" }
+        }
+    }
+    let new_key: str = prompt_secret("New access key: ")?
+    let confirm: str = prompt_secret("Confirm new access key: ")?
+    if new_key.is_empty() {
+        fail AppError { message: "new access key must not be empty" }
+    }
+    if new_key != confirm {
+        fail AppError { message: "access keys do not match" }
     }
     save_accounts(cli.data_dir.clone(), new_key.clone(), accounts)?
     write_key_file(cli.data_dir.clone(), new_key)?
@@ -452,7 +507,7 @@ pub fn main() -> u8 {
                     out(usage())?
                     0u8
                 } else if cmd == "serve" {
-                    let (key, generated): (str, bool) = resolve_key(cli.data_dir.clone(), cli.key.clone())?
+                    let (key, generated): (str, bool) = resolve_key(cli.data_dir.clone(), .None)?
                     if generated {
                         std.sys.Stdio.eprintln("generated new access key and saved it to ${key_file_path(cli.data_dir.clone())}:")
                         std.sys.Stdio.eprintln(key.clone())
@@ -477,7 +532,7 @@ pub fn main() -> u8 {
     }
 }
 
-priv fn run_cli(cli: Cli) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Random, std.sys.Clock, std.os.Libc } fails { AppError } {
+priv fn run_cli(cli: Cli) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Random, std.sys.Clock, std.os.Libc, std.sys.Tty } fails { AppError } {
     let cmd: str = positional_arg(cli.clone(), 0u64)
     if cmd == "import" {
         cmd_import(cli)?

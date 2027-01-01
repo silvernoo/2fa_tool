@@ -14,10 +14,10 @@ It provides a CLI and an HTTP API. Secrets are stored encrypted under an access 
   - standard `otpauth://totp/...` (universal across TOTP apps)
   - optional compatibility with Google Authenticator's export format `otpauth-migration://offline?data=...` (supports multiple accounts at once; HOTP accounts are skipped)
   - stdin input and raw Base32 secrets are supported as well
-- CLI for listing/verifying/deleting accounts and setting/rotating the access key (`set-key` re-encrypts the store with the new key)
+- CLI for listing/verifying/deleting accounts and setting/rotating the access key. Every CLI command prompts for the access key with hidden input (never via `--key`, environment variable, or positional argument); `set-key` prompts for the current and new key and re-encrypts the store
 - The HTTP API requires the same key via `Authorization: Bearer <key>` or `X-API-Key: <key>`
 - The secret store is encrypted with **Argon2id (19 MiB, t=2, p=1) + AES-256-GCM**, random salt/nonce, atomic writes, file mode `0600`
-- On first start, if no `--key`/`TOTP_KEY` and no `$TOTP_DATA_DIR/key` exist, a 256-bit random key is generated, saved to `$TOTP_DATA_DIR/key`, and printed once to the log
+- On `serve` first start, if `$TOTP_DATA_DIR/key` does not exist, a 256-bit random key is generated, saved to `$TOTP_DATA_DIR/key` (mode `0600`), and printed once to the log. On a fresh local CLI data directory, the CLI prompts you to set a new access key
 - Multi-stage Docker build; the runtime image contains only the compiled binary and runs as a non-root user (UID 10001) by default
 
 > Note: QR images are decoded inside the process (built-in pure-Blood QR decoder supporting rotation, inverted colors, transparent backgrounds, JPEG compression, and Reed-Solomon error correction). Secrets never leave the machine.
@@ -40,17 +40,18 @@ docker logs 2fa
 docker exec 2fa cat /data/key
 
 # Import directly from a QR image (recommended: fully offline, no third-party scanner)
+# Note: -it gives the CLI a TTY so it can prompt for the access key with hidden input.
 docker cp qr.png 2fa:/tmp/qr.png
-docker exec 2fa /usr/local/bin/2fa-tool import --image /tmp/qr.png
+docker exec -it 2fa /usr/local/bin/2fa-tool import --image /tmp/qr.png
 docker exec 2fa rm /tmp/qr.png
 
 # Or import QR payload text (stdin is supported too)
-docker exec 2fa /usr/local/bin/2fa-tool import \
+docker exec -it 2fa /usr/local/bin/2fa-tool import \
   'otpauth://totp/GitHub:alice%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=GitHub&algorithm=SHA1&digits=6&period=30'
 
-# Show current codes
-docker exec 2fa /usr/local/bin/2fa-tool list
-docker exec 2fa /usr/local/bin/2fa-tool code 'GitHub:alice@example.com'
+# Show current codes (type the key from `docker logs 2fa` or `cat /data/key` at the prompt)
+docker exec -it 2fa /usr/local/bin/2fa-tool list
+docker exec -it 2fa /usr/local/bin/2fa-tool code 'GitHub:alice@example.com'
 ```
 
 If you mount a host directory instead of a named volume, make sure UID 10001 can write to it:
@@ -92,17 +93,17 @@ git push origin v0.1.0
 | Variable | Default | Description |
 |---|---|---|
 | `TOTP_DATA_DIR` | `./data` locally, `/data` in the container | Data directory containing `key` and encrypted `store.json` |
-| `TOTP_KEY` | unset | Access key; when set explicitly it takes precedence over the key file and does not overwrite it |
 | `TOTP_HOST` / `--host` | `0.0.0.0` | HTTP bind address; supports IPv4 and `localhost` |
 | `TOTP_PORT` / `--port` | `8080` | HTTP listen port |
 
-Key resolution order: `--key <KEY>` > `TOTP_KEY` > `$TOTP_DATA_DIR/key` > generate and save to `$TOTP_DATA_DIR/key`.
-CLI operations also require the correct key (otherwise decryption fails).
+Server key resolution: `$TOTP_DATA_DIR/key` exists -> use it; otherwise generate and save a new key on `serve` first start.
+
+CLI operations always prompt for the access key as hidden password input and verify it before decrypting. Keys are never accepted through `--key`, `TOTP_KEY`, or positional arguments; `docker exec -it` (or an interactive terminal) is required.
 
 ## CLI Usage
 
 ```sh
-2fa-tool [--data-dir DIR] [--key KEY] <command> [args]
+2fa-tool [--data-dir DIR] <command> [args]
 ```
 
 ### Import Accounts
@@ -153,11 +154,8 @@ cat qr-payload.txt | 2fa-tool import - --name work
 ### Set / Rotate the Access Key
 
 ```sh
-# Re-encrypt the existing store with a new key and update $TOTP_DATA_DIR/key
-2fa-tool set-key 'my-new-strong-key'
-
-# Pass the current key explicitly when it is not in the key file
-2fa-tool --key 'old-key' set-key 'my-new-strong-key'
+# Prompts (hidden input): Current access key -> New access key -> Confirm new access key
+2fa-tool set-key
 ```
 
 ## HTTP API
