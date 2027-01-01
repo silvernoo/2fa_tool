@@ -424,19 +424,17 @@ priv fn parse_host(host: str) -> u32 fails { AppError } {
     addr
 }
 
-priv fn serve_http(cli: Cli, key: str, accounts: Vec<Account>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Fs, std.sys.Random, std.os.Libc, std.sys.Stdio } fails { AppError } {
+priv fn serve_http(cli: Cli) needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio } fails { AppError } {
     let addr: u32 = parse_host(cli.host.clone())?
     let listener = try { http.listen_on(addr, cli.port)? } catch { _ => fail AppError { message: "cannot listen on ${cli.host}:${cli.port}" } }
     defer { std.sys.Net.close(move listener) ?? () }
     let signals = try { std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])? } catch { _ => fail AppError { message: "cannot install signal handlers" } }
     defer { signals.close() ?? () }
     std.sys.Stdio.eprintln("2FA HTTP server listening on http://${cli.host}:${cli.port}")
-    provide { ApiLayer(cli.data_dir.clone(), key.clone(), accounts.clone()) } {
-        try {
-            http.serve_on_signals(listener, signals, http.ServeOptions {}, |_ms: u64| -> http.TickAction { http.TickAction.Continue })?
-        } catch {
-            _ => fail AppError { message: "HTTP server failed" }
-        }
+    try {
+        http.serve_on_signals(listener, signals, http.ServeOptions {}, |_ms: u64| -> http.TickAction { http.TickAction.Continue })?
+    } catch {
+        _ => fail AppError { message: "HTTP server failed" }
     }
 }
 
@@ -444,7 +442,31 @@ pub fn main() -> u8 {
     provide { std.sys.Host, std.os.Libc } {
         let args: Vec<str> = std.os.args()
         let status: u8 = try {
-            run_cli(args)?
+            let cli: Cli = parse_cli(args)?
+            if cli.help {
+                out(usage())?
+                0u8
+            } else {
+                let cmd: str = positional_arg(cli.clone(), 0u64)
+                if cmd.is_empty() || cmd == "help" {
+                    out(usage())?
+                    0u8
+                } else if cmd == "serve" {
+                    let (key, generated): (str, bool) = resolve_key(cli.data_dir.clone(), cli.key.clone())?
+                    if generated {
+                        std.sys.Stdio.eprintln("generated new access key and saved it to ${key_file_path(cli.data_dir.clone())}:")
+                        std.sys.Stdio.eprintln(key.clone())
+                    }
+                    let accounts: Vec<Account> = load_accounts(cli.data_dir.clone(), key.clone())?
+                    let api_data_dir: str = cli.data_dir.clone()
+                    provide { ApiLayer(api_data_dir, key, accounts) } {
+                        serve_http(cli)?
+                    }
+                    0u8
+                } else {
+                    run_cli(cli)?
+                }
+            }
         } catch {
             AppError { message } => {
                 std.sys.Stdio.eprintln("error: $message")
@@ -455,17 +477,8 @@ pub fn main() -> u8 {
     }
 }
 
-priv fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Signals, std.os.Libc } fails { AppError } {
-    let cli: Cli = parse_cli(args)?
-    if cli.help {
-        out(usage())?
-        return 0u8
-    }
+priv fn run_cli(cli: Cli) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Random, std.sys.Clock, std.os.Libc } fails { AppError } {
     let cmd: str = positional_arg(cli.clone(), 0u64)
-    if cmd.is_empty() || cmd == "help" {
-        out(usage())?
-        return 0u8
-    }
     if cmd == "import" {
         cmd_import(cli)?
         return 0u8
@@ -487,16 +500,6 @@ priv fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Stdio, std.sy
     }
     if cmd == "set-key" {
         cmd_set_key(cli)?
-        return 0u8
-    }
-    if cmd == "serve" {
-        let (key, generated): (str, bool) = resolve_key(cli.data_dir.clone(), cli.key.clone())?
-        if generated {
-            std.sys.Stdio.eprintln("generated new access key and saved it to ${key_file_path(cli.data_dir.clone())}:")
-            std.sys.Stdio.eprintln(key.clone())
-        }
-        let accounts: Vec<Account> = load_accounts(cli.data_dir.clone(), key.clone())?
-        serve_http(cli, key, accounts)?
         return 0u8
     }
     fail AppError { message: "unknown command '$cmd' (run `totp help`)" }
