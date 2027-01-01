@@ -27,6 +27,22 @@ struct FinderTriple {
     m: f64,
 }
 
+struct VerticalFinder {
+    m: f64,
+    y: f64,
+}
+
+struct Homography {
+    a: f64,
+    b: f64,
+    c: f64,
+    d: f64,
+    e: f64,
+    f: f64,
+    g: f64,
+    h: f64,
+}
+
 struct Gf {
     exp: Vec<u8>,
     log: Vec<u8>,
@@ -46,18 +62,21 @@ pub fn decode_qr_image(bytes: [u8]) -> str fails { AppError } {
     let w: u64 = img.w.to_u64()
     let h: u64 = img.h.to_u64()
     let dark: Vec<u8> = binarize_image(img, w, h)
-    let text: str = try {
-        decode_qr_bits(dark.clone(), w, h)?
-    } catch {
-        AppError { .. } => {
-            let inverted: Vec<u8> = []
-            for i in 0..dark.len() {
-                inverted.push(dark[i] ^ 1u8)
-            }
-            decode_qr_bits(inverted, w, h)?
+    let primary: Result<str, AppError> = try { decode_qr_bits(dark.clone(), w, h)? }
+    if primary is .Ok(text) {
+        return text.clone()
+    }
+    let inverted: Vec<u8> = []
+    for i in 0..dark.len() {
+        inverted.push(dark[i] ^ 1u8)
+    }
+    match (try { decode_qr_bits(inverted, w, h)? }) {
+        .Ok(text) => text,
+        .Err(_) => match primary {
+            .Err(e) => fail e,
+            .Ok(text) => text,
         },
     }
-    text
 }
 
 priv fn binarize_image(img: image.Image, w: u64, h: u64) -> Vec<u8> {
@@ -141,15 +160,15 @@ priv fn pixel_dark(bits: [u8], w: u64, h: u64, x: i64, y: i64) -> bool {
     bits[y.to_u64() * w + x.to_u64()] == 1u8
 }
 
-priv fn verify_vertical(bits: [u8], w: u64, h: u64, cx: f64, cy: f64) -> bool {
+priv fn refine_vertical(bits: [u8], w: u64, h: u64, cx: f64, cy: f64) -> Option<VerticalFinder> {
     let xi: u64 = std.f64.to_u64(std.f64.round(cx))
     let yi: i64 = std.f64.to_i64(std.f64.round(cy))
     if xi >= w || yi < 0i64 || yi >= h.to_i64() {
-        return false
+        return .None
     }
     let x: i64 = xi.to_i64()
     if !pixel_dark(bits, w, h, x, yi) {
-        return false
+        return .None
     }
     let up_center: u64 = 0u64
     let y: i64 = yi
@@ -208,13 +227,19 @@ priv fn verify_vertical(bits: [u8], w: u64, h: u64, cx: f64, cy: f64) -> bool {
         yd += 1i64
     }
     let center: u64 = up_center + down_center
-    finder_ratio_ok(
+    if !finder_ratio_ok(
         up_outer.to_f64(),
         up_light.to_f64(),
         center.to_f64(),
         down_light.to_f64(),
         down_outer.to_f64(),
-    )
+    ) {
+        return .None
+    }
+    let total: f64 = (up_outer + up_light + center + down_light + down_outer).to_f64()
+    let mv: f64 = total / 7.0
+    let y_center: f64 = yi.to_f64() + (down_center.to_f64() - up_center.to_f64() + 1.0) * 0.5
+    .Some(VerticalFinder { m: mv, y: y_center })
 }
 
 priv fn add_cluster(mut clusters: Vec<FinderCluster>, cx: f64, cy: f64, m: f64) {
@@ -223,8 +248,8 @@ priv fn add_cluster(mut clusters: Vec<FinderCluster>, cx: f64, cy: f64, m: f64) 
         let ax: f64 = c.sx / c.count.to_f64()
         let ay: f64 = c.sy / c.count.to_f64()
         let am: f64 = c.sm / c.count.to_f64()
-        let tol: f64 = std.f64.max(2.5, m * 4.0)
-        if std.f64.abs(ax - cx) <= tol && std.f64.abs(ay - cy) <= tol && std.f64.abs(am - m) <= std.f64.max(1.0, m * 0.6) {
+        let tol: f64 = std.f64.max(1.5, m * 1.2)
+        if std.f64.abs(ax - cx) <= tol && std.f64.abs(ay - cy) <= tol && std.f64.abs(am - m) <= std.f64.max(1.0, m * 0.35) {
             clusters[i] = FinderCluster {
                 sx: c.sx + cx,
                 sy: c.sy + cy,
@@ -276,11 +301,16 @@ priv fn find_finders(bits: [u8], w: u64, h: u64) -> Vec<FinderCluster> {
                     let r3: f64 = runs[idx - 1u64].to_f64()
                     let r4: f64 = runs[idx].to_f64()
                     if finder_ratio_ok(r0, r1, r2, r3, r4) {
-                        let m: f64 = (r0 + r1 + r2 + r3 + r4) / 7.0
+                        let mh: f64 = (r0 + r1 + r2 + r3 + r4) / 7.0
                         let cx: f64 = starts[idx - 2u64].to_f64() + r2 * 0.5
-                        let cy: f64 = y.to_f64() + 0.5
-                        if verify_vertical(bits, w, h, cx, cy) {
-                            add_cluster(mut clusters, cx, cy, m)
+                        let cy_row: f64 = y.to_f64() + 0.5
+                        if refine_vertical(bits, w, h, cx, cy_row) is .Some(vf) {
+                            if std.f64.abs(mh - vf.m) <= std.f64.max(2.0, mh * 0.4) {
+                                let m_avg: f64 = (mh + vf.m) * 0.5
+                                if verify_finder_pattern(bits, w, h, cx, vf.y, m_avg) {
+                                    add_cluster(mut clusters, cx, vf.y, m_avg)
+                                }
+                            }
                         }
                     }
                 }
@@ -430,20 +460,221 @@ priv fn nearest_version(dim_est: f64) -> u64 {
     std.f64.to_u64(r) + 1u64
 }
 
-priv fn sample_matrix(bits: [u8], w: u64, h: u64, triple: FinderTriple, version: u64) -> Option<Vec<u8>> {
-    let dim: u64 = 21u64 + 4u64 * (version - 1u64)
+priv fn alignment_match(
+    bits: [u8],
+    w: u64,
+    h: u64,
+    cx: f64,
+    cy: f64,
+    ex_x: f64,
+    ex_y: f64,
+    ey_x: f64,
+    ey_y: f64,
+) -> u64 {
+    let mismatches: u64 = 0u64
+    for r in 0..5u64 {
+        for c in 0..5u64 {
+            let px: f64 = cx + (c.to_i64() - 2i64).to_f64() * ex_x + (r.to_i64() - 2i64).to_f64() * ey_x
+            let py: f64 = cy + (c.to_i64() - 2i64).to_f64() * ex_y + (r.to_i64() - 2i64).to_f64() * ey_y
+            let ix: i64 = std.f64.to_i64(std.f64.floor(px + 0.5))
+            let iy: i64 = std.f64.to_i64(std.f64.floor(py + 0.5))
+            if ix < 0i64 || iy < 0i64 || ix >= w.to_i64() || iy >= h.to_i64() {
+                return 99u64
+            }
+            let dark: bool = bits[iy.to_u64() * w + ix.to_u64()] == 1u8
+            let border: bool = r == 0u64 || r == 4u64 || c == 0u64 || c == 4u64
+            let center: bool = r == 2u64 && c == 2u64
+            let expected: bool = border || center
+            if dark != expected {
+                mismatches += 1u64
+                if mismatches > 2u64 {
+                    return mismatches
+                }
+            }
+        }
+    }
+    mismatches
+}
+
+priv fn find_alignment(
+    bits: [u8],
+    w: u64,
+    h: u64,
+    pred_x: f64,
+    pred_y: f64,
+    ex_x: f64,
+    ex_y: f64,
+    ey_x: f64,
+    ey_y: f64,
+    m_est: f64,
+) -> Option<(f64, f64)> {
+    let radius: i64 = std.f64.to_i64(std.f64.round(m_est * 4.0))
+    if radius < 4i64 {
+        radius = 4i64
+    }
+    let best_score: u64 = 99u64
+    let best_x: f64 = pred_x
+    let best_y: f64 = pred_y
+    let dy: i64 = -radius
+    loop {
+        if dy > radius {
+            break
+        }
+        let dx: i64 = -radius
+        loop {
+            if dx > radius {
+                break
+            }
+            let cx: f64 = pred_x + dx.to_f64()
+            let cy: f64 = pred_y + dy.to_f64()
+            let score: u64 = alignment_match(bits, w, h, cx, cy, ex_x, ex_y, ey_x, ey_y)
+            if score < best_score {
+                best_score = score
+                best_x = cx
+                best_y = cy
+                if score == 0u64 {
+                    return .Some((cx, cy))
+                }
+            }
+            dx += 2i64
+        }
+        dy += 2i64
+    }
+    let fy: i64 = -3i64
+    loop {
+        if fy > 3i64 {
+            break
+        }
+        let fx: i64 = -3i64
+        loop {
+            if fx > 3i64 {
+                break
+            }
+            let cx: f64 = best_x + fx.to_f64()
+            let cy: f64 = best_y + fy.to_f64()
+            let score: u64 = alignment_match(bits, w, h, cx, cy, ex_x, ex_y, ey_x, ey_y)
+            if score < best_score {
+                best_score = score
+                best_x = cx
+                best_y = cy
+            }
+            fx += 1i64
+        }
+        fy += 1i64
+    }
+    if best_score <= 2u64 {
+        return .Some((best_x, best_y))
+    }
+    .None
+}
+
+priv fn solve_homography(
+    tlx: f64,
+    tly: f64,
+    trx: f64,
+    try_y: f64,
+    blx: f64,
+    bly: f64,
+    ax: f64,
+    ay: f64,
+    ua: f64,
+    va: f64,
+) -> Option<Homography> {
+    let mat: Vec<f64> = Vec.filled(72u64, 0.0)
+    mat[2] = 1.0
+    mat[8] = tlx
+    mat[14] = 1.0
+    mat[17] = tly
+    mat[18] = 1.0
+    mat[20] = 1.0
+    mat[24] = -trx
+    mat[26] = trx
+    mat[30] = 1.0
+    mat[32] = 1.0
+    mat[33] = -try_y
+    mat[35] = try_y
+    mat[37] = 1.0
+    mat[38] = 1.0
+    mat[43] = -blx
+    mat[44] = blx
+    mat[49] = 1.0
+    mat[50] = 1.0
+    mat[52] = -bly
+    mat[53] = bly
+    mat[54] = ua
+    mat[55] = va
+    mat[56] = 1.0
+    mat[60] = -ua * ax
+    mat[61] = -va * ax
+    mat[62] = ax
+    mat[66] = ua
+    mat[67] = va
+    mat[68] = 1.0
+    mat[69] = -ua * ay
+    mat[70] = -va * ay
+    mat[71] = ay
+    for col in 0..8u64 {
+        let pivot: u64 = col
+        let best: f64 = std.f64.abs(mat[col * 9u64 + col])
+        for r in col + 1u64..8u64 {
+            let cur: f64 = std.f64.abs(mat[r * 9u64 + col])
+            if cur > best {
+                pivot = r
+                best = cur
+            }
+        }
+        if std.f64.abs(mat[pivot * 9u64 + col]) < 1.0e-12 {
+            return .None
+        }
+        if pivot != col {
+            for cc in 0..9u64 {
+                let tmp: f64 = mat[col * 9u64 + cc]
+                mat[col * 9u64 + cc] = mat[pivot * 9u64 + cc]
+                mat[pivot * 9u64 + cc] = tmp
+            }
+        }
+        let div: f64 = mat[col * 9u64 + col]
+        for cc in col..9u64 {
+            mat[col * 9u64 + cc] = mat[col * 9u64 + cc] / div
+        }
+        for r in 0..8u64 {
+            if r != col {
+                let factor: f64 = mat[r * 9u64 + col]
+                if std.f64.abs(factor) > 1.0e-15 {
+                    for cc in col..9u64 {
+                        mat[r * 9u64 + cc] = mat[r * 9u64 + cc] - factor * mat[col * 9u64 + cc]
+                    }
+                }
+            }
+        }
+    }
+    .Some(Homography {
+        a: mat[8u64],
+        b: mat[17u64],
+        c: mat[26u64],
+        d: mat[35u64],
+        e: mat[44u64],
+        f: mat[53u64],
+        g: mat[62u64],
+        h: mat[71u64],
+    })
+}
+
+priv fn map_homography(hm: Homography, u: f64, v: f64) -> (f64, f64) {
+    let den: f64 = hm.g * u + hm.h * v + 1.0
+    let x: f64 = (hm.a * u + hm.b * v + hm.c) / den
+    let y: f64 = (hm.d * u + hm.e * v + hm.f) / den
+    (x, y)
+}
+
+priv fn sample_from_homography(bits: [u8], w: u64, h: u64, dim: u64, hm: Homography) -> Option<Vec<u8>> {
     let denom: f64 = (dim - 7u64).to_f64()
-    let ex_x: f64 = (triple.trx - triple.tlx) / denom
-    let ex_y: f64 = (triple.try_y - triple.tly) / denom
-    let ey_x: f64 = (triple.blx - triple.tlx) / denom
-    let ey_y: f64 = (triple.bly - triple.tly) / denom
     let mat: Vec<u8> = Vec.filled(dim * dim, 0u8)
     for r in 0..dim {
         for c in 0..dim {
-            let ux: f64 = c.to_f64() - 3.0
-            let uy: f64 = r.to_f64() - 3.0
-            let px: f64 = triple.tlx + ux * ex_x + uy * ey_x
-            let py: f64 = triple.tly + ux * ex_y + uy * ey_y
+            let u: f64 = (c.to_i64() - 3i64).to_f64() / denom
+            let v: f64 = (r.to_i64() - 3i64).to_f64() / denom
+            let (px, py): (f64, f64) = map_homography(hm, u, v)
             let ix: i64 = std.f64.to_i64(std.f64.floor(px + 0.5))
             let iy: i64 = std.f64.to_i64(std.f64.floor(py + 0.5))
             if ix < 0i64 || iy < 0i64 || ix >= w.to_i64() || iy >= h.to_i64() {
@@ -465,6 +696,44 @@ priv fn sample_matrix(bits: [u8], w: u64, h: u64, triple: FinderTriple, version:
         }
     }
     .Some(mat)
+}
+
+priv fn sample_matrix(bits: [u8], w: u64, h: u64, triple: FinderTriple, version: u64) -> Option<Vec<u8>> {
+    let dim: u64 = 21u64 + 4u64 * (version - 1u64)
+    let denom: f64 = (dim - 7u64).to_f64()
+    let ex_x: f64 = (triple.trx - triple.tlx) / denom
+    let ex_y: f64 = (triple.try_y - triple.tly) / denom
+    let ey_x: f64 = (triple.blx - triple.tlx) / denom
+    let ey_y: f64 = (triple.bly - triple.tly) / denom
+    let m_est: f64 = (std.f64.sqrt(ex_x * ex_x + ex_y * ex_y) + std.f64.sqrt(ey_x * ey_x + ey_y * ey_y)) * 0.5
+    if version >= 2u64 {
+        let positions: Vec<u64> = pattern_positions(version)
+        if positions.len() > 0u64 {
+            let pos: u64 = positions[positions.len() - 1u64]
+            let offset: f64 = (pos.to_i64() - 3i64).to_f64()
+            let ua: f64 = offset / denom
+            let va: f64 = ua
+            let pred_x: f64 = triple.tlx + offset * ex_x + offset * ey_x
+            let pred_y: f64 = triple.tly + offset * ex_y + offset * ey_y
+            if find_alignment(bits, w, h, pred_x, pred_y, ex_x, ex_y, ey_x, ey_y, m_est) is .Some(a) {
+                let (ax, ay): (f64, f64) = a
+                if solve_homography(triple.tlx, triple.tly, triple.trx, triple.try_y, triple.blx, triple.bly, ax, ay, ua, va) is .Some(hm) {
+                    return sample_from_homography(bits, w, h, dim, hm)
+                }
+            }
+        }
+    }
+    let affine = Homography {
+        a: triple.trx - triple.tlx,
+        b: triple.blx - triple.tlx,
+        c: triple.tlx,
+        d: triple.try_y - triple.tly,
+        e: triple.bly - triple.tly,
+        f: triple.tly,
+        g: 0.0,
+        h: 0.0,
+    }
+    sample_from_homography(bits, w, h, dim, affine)
 }
 
 priv fn decode_qr_bits(bits: Vec<u8>, w: u64, h: u64) -> str fails { AppError } {
