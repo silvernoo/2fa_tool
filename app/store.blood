@@ -20,7 +20,6 @@ pub struct StoreData {
 }
 
 pub const STORE_FILE_NAME: str = "store.json"
-pub const KEY_FILE_NAME: str = "key"
 priv const STORE_AAD: str = "2fa_tool_store_v1"
 priv const KDF_MEM_KIB: u32 = 19456u32
 priv const KDF_ITERATIONS: u32 = 2u32
@@ -31,10 +30,6 @@ priv const DERIVED_KEY_LEN: u64 = 32u64
 
 pub fn store_file_path(data_dir: str) -> str {
     std.path.join(data_dir, STORE_FILE_NAME)
-}
-
-pub fn key_file_path(data_dir: str) -> str {
-    std.path.join(data_dir, KEY_FILE_NAME)
 }
 
 pub fn ensure_data_dir(data_dir: str) needs { std.sys.Fs } fails { AppError } {
@@ -59,45 +54,17 @@ priv fn random_bytes(n: u64) -> Vec<u8> needs { std.sys.Random } fails { AppErro
     bytes
 }
 
-pub fn read_key_file(data_dir: str) -> Option<str> needs { std.sys.Fs } fails { AppError } {
-    let path: str = key_file_path(data_dir)
-    let exists: bool = try { std.sys.Fs.exists(path)? } catch { _ => fail AppError { message: "cannot access key file" } }
+/// Loads and decrypts the store only if `store.json` exists and `key` is valid.
+pub fn try_load_accounts(data_dir: str, key: str) -> Option<Vec<Account>> needs { std.sys.Fs } {
+    let path: str = store_file_path(data_dir)
+    let exists: bool = try { std.sys.Fs.exists(path)? } catch { _ => false }
     if !exists {
         return .None
     }
-    let text: str = try { std.sys.Fs.read_text(path)? } catch { _ => fail AppError { message: "cannot read key file" } }
-    let key: str = text.trim().clone()
-    if key.is_empty() {
-        return .None
+    match (try { load_accounts(data_dir, key)? }) {
+        .Ok(accounts) => .Some(accounts),
+        .Err(_) => .None,
     }
-    .Some(key)
-}
-
-pub fn write_key_file(data_dir: str, key: str) needs { std.sys.Fs, std.os.Libc } fails { AppError } {
-    ensure_data_dir(data_dir)?
-    let path: str = key_file_path(data_dir)
-    let bytes: Vec<u8> = std.bytes.of_str(key)
-    try {
-        std.os.replace_file(path, bytes.view_of(), std.os.Durability.Synced)?
-    } catch {
-        _ => fail AppError { message: "cannot write key file" }
-    }
-}
-
-/// Resolves the access key: explicit option -> `$TOTP_DATA_DIR/key` -> generate + persist.
-/// Returns `(key, generated)`.
-pub fn resolve_key(data_dir: str, explicit: Option<str>) -> (str, bool) needs { std.sys.Fs, std.sys.Random, std.os.Libc } fails { AppError } {
-    if explicit is .Some(v) {
-        if !v.is_empty() {
-            return (v.clone(), false)
-        }
-    }
-    if read_key_file(data_dir)? is .Some(existing) {
-        return (existing, false)
-    }
-    let generated: str = generate_key()?
-    write_key_file(data_dir, generated)?
-    (generated, true)
 }
 
 fn derive_key(password: str, salt: [u8], mem_kib: u32, iterations: u32, parallelism: u32) -> Vec<u8> fails { AppError } {
@@ -211,13 +178,6 @@ pub fn save_accounts_check(data_dir: str, key: str, accounts: Vec<Account>) -> O
         AppError { message } => .Some(message),
     }
     err
-}
-
-/// Re-encrypts the current accounts under a new key (used by `set-key`).
-pub fn change_key(data_dir: str, old_key: str, new_key: str, accounts: Vec<Account>) needs { std.sys.Fs, std.sys.Random, std.os.Libc } fails { AppError } {
-    save_accounts(data_dir, new_key, accounts)?
-    write_key_file(data_dir, new_key)?
-    let _ = old_key
 }
 
 /// Constant-time comparison of a presented token against the configured access key.

@@ -44,8 +44,9 @@ priv fn usage() -> str {
     s.push("  --force          Replace an existing account on import\n")
     s.push("\n")
     s.push("CLI commands prompt for the access key with hidden input; keys are never\n")
-    s.push("accepted as command-line arguments. On server first start without DIR/key,\n")
-    s.push("a secure random key is generated and saved to DIR/key (mode 0600).\n")
+    s.push("accepted as command-line arguments and are never stored on disk.\n")
+    s.push("On server first start without store.json, a secure random key is generated,\n")
+    s.push("printed once to stderr, and used to create the encrypted store.\n")
     s
 }
 
@@ -193,20 +194,7 @@ priv fn prompt_secret(label: str) -> str needs { std.sys.Stdio, std.sys.Tty } fa
     text
 }
 
-priv fn authenticate_cli(data_dir: str) -> (str, Vec<Account>) needs { std.sys.Fs, std.os.Libc, std.sys.Stdio, std.sys.Tty } fails { AppError } {
-    let stored_opt: Option<str> = read_key_file(data_dir.clone())?
-    if stored_opt is .Some(stored) {
-        let entered: str = prompt_secret("Access key: ")?
-        if !key_matches(stored, entered.clone()) {
-            fail AppError { message: "invalid access key" }
-        }
-        let accounts: Vec<Account> = try {
-            load_accounts(data_dir.clone(), entered.clone())?
-        } catch {
-            AppError { .. } => fail AppError { message: "invalid access key or corrupted store" }
-        }
-        return (entered, accounts)
-    }
+priv fn authenticate_cli(data_dir: str) -> (str, Vec<Account>) needs { std.sys.Fs, std.sys.Random, std.os.Libc, std.sys.Stdio, std.sys.Tty } fails { AppError } {
     let store_path: str = store_file_path(data_dir.clone())
     let store_exists: bool = try { std.sys.Fs.exists(store_path)? } catch { _ => fail AppError { message: "cannot access store file" } }
     if store_exists {
@@ -218,7 +206,7 @@ priv fn authenticate_cli(data_dir: str) -> (str, Vec<Account>) needs { std.sys.F
         }
         return (entered, accounts)
     }
-    let k1: str = prompt_secret("No access key configured. Set a new access key: ")?
+    let k1: str = prompt_secret("No access key configured. Set a new access key (record it safely; it is NOT stored on disk): ")?
     let k2: str = prompt_secret("Confirm access key: ")?
     if k1.is_empty() {
         fail AppError { message: "access key must not be empty" }
@@ -226,11 +214,11 @@ priv fn authenticate_cli(data_dir: str) -> (str, Vec<Account>) needs { std.sys.F
     if k1 != k2 {
         fail AppError { message: "access keys do not match" }
     }
-    write_key_file(data_dir.clone(), k1.clone())?
+    save_accounts(data_dir.clone(), k1.clone(), [])?
     (k1, [])
 }
 
-priv fn load_for_cli(cli: Cli) -> (str, Vec<Account>) needs { std.sys.Fs, std.os.Libc, std.sys.Stdio, std.sys.Tty } fails { AppError } {
+priv fn load_for_cli(cli: Cli) -> (str, Vec<Account>) needs { std.sys.Fs, std.sys.Random, std.os.Libc, std.sys.Stdio, std.sys.Tty } fails { AppError } {
     authenticate_cli(cli.data_dir)?
 }
 
@@ -328,7 +316,7 @@ priv fn accounts_json(accounts: Vec<Account>, now: u64) -> str {
     std.json.encode(AccountsResponse { accounts: views })
 }
 
-priv fn cmd_list(cli: Cli) needs { std.sys.Fs, std.os.Libc, std.sys.Stdio, std.sys.Tty, std.sys.Clock } fails { AppError } {
+priv fn cmd_list(cli: Cli) needs { std.sys.Fs, std.sys.Random, std.os.Libc, std.sys.Stdio, std.sys.Tty, std.sys.Clock } fails { AppError } {
     let (_key, accounts): (str, Vec<Account>) = load_for_cli(cli.clone())?
     let now: u64 = unix_now()
     if cli.json {
@@ -345,7 +333,7 @@ priv fn cmd_list(cli: Cli) needs { std.sys.Fs, std.os.Libc, std.sys.Stdio, std.s
     }
 }
 
-priv fn cmd_code(cli: Cli) needs { std.sys.Fs, std.os.Libc, std.sys.Stdio, std.sys.Tty, std.sys.Clock } fails { AppError } {
+priv fn cmd_code(cli: Cli) needs { std.sys.Fs, std.sys.Random, std.os.Libc, std.sys.Stdio, std.sys.Tty, std.sys.Clock } fails { AppError } {
     let (_key, accounts): (str, Vec<Account>) = load_for_cli(cli.clone())?
     let target: str = positional_arg(cli.clone(), 1u64)
     let now: u64 = unix_now()
@@ -395,7 +383,7 @@ priv fn cmd_remove(cli: Cli) needs { std.sys.Fs, std.sys.Random, std.os.Libc, st
     out("removed $name\n")?
 }
 
-priv fn cmd_verify(cli: Cli) -> u8 needs { std.sys.Fs, std.os.Libc, std.sys.Stdio, std.sys.Tty, std.sys.Clock } fails { AppError } {
+priv fn cmd_verify(cli: Cli) -> u8 needs { std.sys.Fs, std.sys.Random, std.os.Libc, std.sys.Stdio, std.sys.Tty, std.sys.Clock } fails { AppError } {
     let name: str = positional_arg(cli.clone(), 1u64)
     let candidate: str = positional_arg(cli.clone(), 2u64)
     if name.is_empty() || candidate.is_empty() {
@@ -421,22 +409,10 @@ priv fn cmd_set_key(cli: Cli) needs { std.sys.Fs, std.sys.Random, std.os.Libc, s
     if !positional_arg(cli.clone(), 1u64).is_empty() {
         fail AppError { message: "do not pass the new key as an argument; you will be prompted to enter it" }
     }
-    let stored_opt: Option<str> = read_key_file(cli.data_dir.clone())?
-    let store_exists: bool = try { std.sys.Fs.exists(store_file_path(cli.data_dir.clone()))? } catch { _ => fail AppError { message: "cannot access store file" } }
+    let store_path: str = store_file_path(cli.data_dir.clone())
+    let store_exists: bool = try { std.sys.Fs.exists(store_path)? } catch { _ => fail AppError { message: "cannot access store file" } }
     let accounts: Vec<Account> = []
-    if stored_opt is .Some(stored) {
-        let old_key: str = prompt_secret("Current access key: ")?
-        if !key_matches(stored, old_key.clone()) {
-            fail AppError { message: "invalid access key" }
-        }
-        if store_exists {
-            accounts = try {
-                load_accounts(cli.data_dir.clone(), old_key.clone())?
-            } catch {
-                AppError { .. } => fail AppError { message: "invalid access key or corrupted store" }
-            }
-        }
-    } else if store_exists {
+    if store_exists {
         let old_key: str = prompt_secret("Current access key: ")?
         accounts = try {
             load_accounts(cli.data_dir.clone(), old_key)?
@@ -444,7 +420,7 @@ priv fn cmd_set_key(cli: Cli) needs { std.sys.Fs, std.sys.Random, std.os.Libc, s
             AppError { .. } => fail AppError { message: "invalid access key or corrupted store" }
         }
     }
-    let new_key: str = prompt_secret("New access key: ")?
+    let new_key: str = prompt_secret("New access key (record it safely; it is NOT stored on disk): ")?
     let confirm: str = prompt_secret("Confirm new access key: ")?
     if new_key.is_empty() {
         fail AppError { message: "new access key must not be empty" }
@@ -452,8 +428,7 @@ priv fn cmd_set_key(cli: Cli) needs { std.sys.Fs, std.sys.Random, std.os.Libc, s
     if new_key != confirm {
         fail AppError { message: "access keys do not match" }
     }
-    save_accounts(cli.data_dir.clone(), new_key.clone(), accounts)?
-    write_key_file(cli.data_dir.clone(), new_key)?
+    save_accounts(cli.data_dir.clone(), new_key, accounts)?
     out("access key updated; store re-encrypted with the new key\n")?
 }
 
@@ -507,14 +482,20 @@ pub fn main() -> u8 {
                     out(usage())?
                     0u8
                 } else if cmd == "serve" {
-                    let (key, generated): (str, bool) = resolve_key(cli.data_dir.clone(), .None)?
-                    if generated {
-                        std.sys.Stdio.eprintln("generated new access key and saved it to ${key_file_path(cli.data_dir.clone())}:")
-                        std.sys.Stdio.eprintln(key.clone())
+                    let store_path: str = store_file_path(cli.data_dir.clone())
+                    let store_exists: bool = try { std.sys.Fs.exists(store_path)? } catch { _ => fail AppError { message: "cannot access store file" } }
+                    if !store_exists {
+                        let generated: str = generate_key()?
+                        save_accounts(cli.data_dir.clone(), generated.clone(), [])?
+                        std.sys.Stdio.eprintln("============================================================")
+                        std.sys.Stdio.eprintln("NEW ACCESS KEY GENERATED - RECORD IT NOW")
+                        std.sys.Stdio.eprintln("This key is NOT stored on disk and cannot be recovered.")
+                        std.sys.Stdio.eprintln("Access key: ${generated}")
+                        std.sys.Stdio.eprintln("Store it in a password manager; use it for CLI and HTTP auth.")
+                        std.sys.Stdio.eprintln("============================================================")
                     }
-                    let accounts: Vec<Account> = load_accounts(cli.data_dir.clone(), key.clone())?
                     let api_data_dir: str = cli.data_dir.clone()
-                    provide { std.Unsafe, ApiLayer(api_data_dir, key, accounts) } {
+                    provide { std.Unsafe, ApiLayer(api_data_dir) } {
                         serve_http(cli)?
                     }
                     0u8

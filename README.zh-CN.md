@@ -12,7 +12,7 @@
 - 命令行查询/校验/删除账号，设置/更换访问 key。所有 CLI 命令都会以隐藏输入方式提示输入访问 key 并验证（不接受 `--key`、环境变量或位置参数传 key）；`set-key` 会提示输入当前 key 和新 key，并用新 key 重新加密密钥库
 - HTTP API 同样需要 key 认证：`Authorization: Bearer <key>` 或 `X-API-Key: <key>`
 - 密钥库使用 **Argon2id (19 MiB, t=2, p=1) + AES-256-GCM** 加密，随机 salt/nonce，原子写入且权限为 `0600`
-- `serve` 首次启动时如果 `$TOTP_DATA_DIR/key` 不存在，自动生成 256-bit 随机 key 并保存到 `$TOTP_DATA_DIR/key`（权限 0600），同时在日志中打印一次；本地 CLI 首次使用空数据目录时会提示设置新访问 key
+- 访问 key **绝不落盘**，数据目录里只保存加密后的 `store.json`（Argon2id + AES-256-GCM）。`serve` 首次启动且没有密钥库时自动生成 256-bit 随机 key，并在日志中打印一次并提醒立即记录；key 无法找回，请务必保存到密码管理器。本地 CLI 首次使用空数据目录时会提示设置并确认新 key，同时提醒记录
 - Docker 多阶段构建，运行时镜像只包含编译好的二进制；默认非 root（UID 10001）运行
 
 > 说明：二维码图片在本进程内解码（内置纯 Blood QR 解码器，支持旋转、反色、透明背景、JPEG 压缩及 Reed-Solomon 纠错），密钥不会离开本机。
@@ -23,16 +23,14 @@
 # 本地构建
 docker build -t 2fa-tool:dev .
 
-# 启动（首次启动会自动生成 /data/key，并打印到日志）
+# 启动（首次启动且数据卷为空时会生成 key，只在日志中打印一次，请立即记录）
 docker run -d --name 2fa \
   -p 8080:8080 \
   -v 2fa_data:/data \
   2fa-tool:dev
 
-# 查看自动生成的 key
+# 查看自动生成的 key（只在首次启动时打印，不会写入磁盘）
 docker logs 2fa
-# 或
-docker exec 2fa cat /data/key
 
 # 直接从二维码图片导入（推荐：全程离线，不经过第三方扫码工具）
 # 注意：必须加 -it 给 CLI 一个 TTY，才能以隐藏输入方式提示输入访问 key。
@@ -44,12 +42,12 @@ docker exec 2fa rm /tmp/qr.png
 docker exec -it 2fa /usr/local/bin/2fa-tool import \
   'otpauth://totp/GitHub:alice%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=GitHub&algorithm=SHA1&digits=6&period=30'
 
-# 查看当前验证码（提示 Access key 时输入 docker logs 2fa 或 cat /data/key 里的 key）
+# 查看当前验证码（在隐藏的 Access key 提示处输入之前记录的 key）
 docker exec -it 2fa /usr/local/bin/2fa-tool list
 docker exec -it 2fa /usr/local/bin/2fa-tool code 'GitHub:alice@example.com'
 ```
 
-如果使用宿主机目录挂载而不是 named volume，请确保 UID 10001 可写：
+如果使用宿主机目录挂载而不是 named volume，请确保 UID 10001 可写（目录里只保存加密的 `store.json`；如果从旧版本升级，记录好 key 后删除旧的明文 `key` 文件）：
 
 ```sh
 mkdir -p ./data && sudo chown -R 10001:10001 ./data
@@ -87,13 +85,13 @@ git push origin v0.1.0
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
-| `TOTP_DATA_DIR` | 本地 `./data`，容器内 `/data` | 数据目录，存放 `key` 与加密的 `store.json` |
+| `TOTP_DATA_DIR` | 本地 `./data`，容器内 `/data` | 数据目录，只存放加密后的 `store.json` |
 | `TOTP_HOST` / `--host` | `0.0.0.0` | HTTP 监听地址，支持 IPv4/`localhost` |
 | `TOTP_PORT` / `--port` | `8080` | HTTP 监听端口 |
 
-服务端 key 解析：`$TOTP_DATA_DIR/key` 存在则使用；否则 `serve` 首次启动时自动生成并写入。
+服务端启动时不读取也不保存 key。每个 HTTP 请求都必须携带 key（`Authorization: Bearer <key>` 或 `X-API-Key`），服务端用该 key 尝试解密密钥库，解密失败返回 `401`。key 不会以任何形式写入磁盘。
 
-CLI 操作始终以隐藏输入方式提示输入访问 key，并先验证 key 再解密。不支持 `--key`、`TOTP_KEY` 或位置参数传 key；需要交互式终端（Docker 中请使用 `docker exec -it`）。
+CLI 操作始终以隐藏输入方式提示输入访问 key，并尝试解密密钥库来验证。key 不会落盘，也不支持 `--key`、`TOTP_KEY` 或位置参数传 key；需要交互式终端（Docker 中请使用 `docker exec -it`）。如果丢失 key，密钥库将无法解密。
 
 ## 命令行用法
 
@@ -207,7 +205,7 @@ cat qr-payload.txt | 2fa-tool import - --name work
 示例：
 
 ```sh
-KEY=$(cat data/key)
+KEY='<your-access-key>'
 
 curl -H "Authorization: Bearer $KEY" http://127.0.0.1:8080/api/accounts
 

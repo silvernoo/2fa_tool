@@ -17,7 +17,7 @@ It provides a CLI and an HTTP API. Secrets are stored encrypted under an access 
 - CLI for listing/verifying/deleting accounts and setting/rotating the access key. Every CLI command prompts for the access key with hidden input (never via `--key`, environment variable, or positional argument); `set-key` prompts for the current and new key and re-encrypts the store
 - The HTTP API requires the same key via `Authorization: Bearer <key>` or `X-API-Key: <key>`
 - The secret store is encrypted with **Argon2id (19 MiB, t=2, p=1) + AES-256-GCM**, random salt/nonce, atomic writes, file mode `0600`
-- On `serve` first start, if `$TOTP_DATA_DIR/key` does not exist, a 256-bit random key is generated, saved to `$TOTP_DATA_DIR/key` (mode `0600`), and printed once to the log. On a fresh local CLI data directory, the CLI prompts you to set a new access key
+- The access key is **never stored on disk**. The data directory contains only the encrypted `store.json` (Argon2id + AES-256-GCM). On `serve` first start with no store, a 256-bit random key is generated and printed once to the log with a reminder to record it; record that key safely because it cannot be recovered. On a fresh local CLI data directory, the CLI prompts you to set (and confirm) a new access key and warns you to record it
 - Multi-stage Docker build; the runtime image contains only the compiled binary and runs as a non-root user (UID 10001) by default
 
 > Note: QR images are decoded inside the process (built-in pure-Blood QR decoder supporting rotation, inverted colors, transparent backgrounds, JPEG compression, and Reed-Solomon error correction). Secrets never leave the machine.
@@ -28,16 +28,14 @@ It provides a CLI and an HTTP API. Secrets are stored encrypted under an access 
 # Build locally
 docker build -t 2fa-tool:dev .
 
-# Start (on first start, /data/key is generated automatically and printed to the log)
+# Start (on first start with an empty volume, a key is generated and printed ONCE to the log - record it)
 docker run -d --name 2fa \
   -p 8080:8080 \
   -v 2fa_data:/data \
   2fa-tool:dev
 
-# View the generated access key
+# View the generated access key (shown only on first start; it is NOT stored on disk)
 docker logs 2fa
-# or
-docker exec 2fa cat /data/key
 
 # Import directly from a QR image (recommended: fully offline, no third-party scanner)
 # Note: -it gives the CLI a TTY so it can prompt for the access key with hidden input.
@@ -49,12 +47,12 @@ docker exec 2fa rm /tmp/qr.png
 docker exec -it 2fa /usr/local/bin/2fa-tool import \
   'otpauth://totp/GitHub:alice%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=GitHub&algorithm=SHA1&digits=6&period=30'
 
-# Show current codes (type the key from `docker logs 2fa` or `cat /data/key` at the prompt)
+# Show current codes (type the recorded key at the hidden Access key prompt)
 docker exec -it 2fa /usr/local/bin/2fa-tool list
 docker exec -it 2fa /usr/local/bin/2fa-tool code 'GitHub:alice@example.com'
 ```
 
-If you mount a host directory instead of a named volume, make sure UID 10001 can write to it:
+If you mount a host directory instead of a named volume, make sure UID 10001 can write to it (only `store.json` is stored there; if upgrading from an old version, delete the old plaintext `key` file after recording the key):
 
 ```sh
 mkdir -p ./data && sudo chown -R 10001:10001 ./data
@@ -92,13 +90,13 @@ git push origin v0.1.0
 
 | Variable | Default | Description |
 |---|---|---|
-| `TOTP_DATA_DIR` | `./data` locally, `/data` in the container | Data directory containing `key` and encrypted `store.json` |
+| `TOTP_DATA_DIR` | `./data` locally, `/data` in the container | Data directory containing only the encrypted `store.json` |
 | `TOTP_HOST` / `--host` | `0.0.0.0` | HTTP bind address; supports IPv4 and `localhost` |
 | `TOTP_PORT` / `--port` | `8080` | HTTP listen port |
 
-Server key resolution: `$TOTP_DATA_DIR/key` exists -> use it; otherwise generate and save a new key on `serve` first start.
+The server never unlocks or stores the key at startup. Each HTTP request must present the key (`Authorization: Bearer <key>` or `X-API-Key`); the server tries to decrypt the store with that key and returns `401` if it is wrong. Nothing key-related is cached on disk.
 
-CLI operations always prompt for the access key as hidden password input and verify it before decrypting. Keys are never accepted through `--key`, `TOTP_KEY`, or positional arguments; `docker exec -it` (or an interactive terminal) is required.
+CLI operations always prompt for the access key as hidden password input and verify it by decrypting the store. Keys are never stored, and are never accepted through `--key`, `TOTP_KEY`, or positional arguments; `docker exec -it` (or an interactive terminal) is required. If you lose the key, the store cannot be decrypted.
 
 ## CLI Usage
 
@@ -212,7 +210,7 @@ Or use a raw secret:
 Examples:
 
 ```sh
-KEY=$(cat data/key)
+KEY='<your-access-key>'
 
 curl -H "Authorization: Bearer $KEY" http://127.0.0.1:8080/api/accounts
 

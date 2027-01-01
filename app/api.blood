@@ -91,14 +91,29 @@ pub fn account_code_at(account: Account, unix_seconds: u64) -> AccountCode {
     }
 }
 
-struct ApiState {
-    key: str,
-    data_dir: str,
-    accounts: Vec<Account>,
+priv fn clone_dir(data_dir: str) -> str {
+    data_dir.clone()
 }
 
 priv fn json_error(status: u16, message: str) -> http.Response {
     http.Response.json(status, ErrorResponse { error: message.clone() })
+}
+
+priv fn unauthorized() -> http.Response {
+    http.Response.with_header(
+        json_error(401, "unauthorized: pass Authorization: Bearer <key> or X-API-Key"),
+        "WWW-Authenticate",
+        "Bearer",
+    )
+}
+
+priv fn presented_key(req: http.Request) -> str {
+    let bearer: str = req.bearer() ?? ""
+    if !bearer.is_empty() {
+        return bearer
+    }
+    let header: str = req.header("X-API-Key") ?? ""
+    header
 }
 
 priv fn find_account_index(accounts: Vec<Account>, name: str) -> Option<u64> {
@@ -111,26 +126,9 @@ priv fn find_account_index(accounts: Vec<Account>, name: str) -> Option<u64> {
     found
 }
 
-priv fn request_authorized(req: http.Request, expected: str) -> bool {
-    let bearer: str = req.bearer() ?? ""
-    if key_matches(expected, bearer) {
-        return true
-    }
-    let header: str = req.header("X-API-Key") ?? ""
-    key_matches(expected, header)
-}
-
-priv fn api_state_new(data_dir: str, key: str, accounts: Vec<Account>) -> std.sync.Shared<std.sync.Mutex<ApiState>> {
-    std.sync.Shared.new_mutex<ApiState>(ApiState {
-        key: key.clone(),
-        data_dir: data_dir.clone(),
-        accounts: accounts.clone(),
-    })
-}
-
 /// HTTP API layer serving the authenticated TOTP endpoints.
-pub layer ApiLayer(move data_dir: str, move key: str, move accounts: Vec<Account>): http.App needs { std.sys.Clock, std.sys.Fs, std.sys.Random, std.os.Libc } {
-    let state: std.sync.Shared<std.sync.Mutex<ApiState>> = api_state_new(data_dir, key, accounts)
+pub layer ApiLayer(move data_dir: str): http.App needs { std.sys.Clock, std.sys.Fs, std.sys.Random, std.os.Libc } {
+    let store_dir: str = clone_dir(data_dir)
 
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(http.Method.Get, "/health", 0u32)?
@@ -150,36 +148,33 @@ pub layer ApiLayer(move data_dir: str, move key: str, move accounts: Vec<Account
         if rid == 0u32 {
             return http.Response.json(200, HealthResponse { status: "ok" })
         }
-        let expected_key: str = std.sync.Shared.with_mutex<ApiState, str>(state, |mut st: ApiState| -> str {
-            st.key.clone()
-        })
-        if !request_authorized(req, expected_key) {
-            return http.Response.with_header(json_error(401, "unauthorized: pass Authorization: Bearer <key> or X-API-Key"), "WWW-Authenticate", "Bearer")
+        let key: str = presented_key(req)
+        if key.is_empty() {
+            return unauthorized()
+        }
+        let accounts_opt: Option<Vec<Account>> = try_load_accounts(store_dir.clone(), key.clone())
+        let accounts: Vec<Account> = match accounts_opt {
+            .Some(list) => list,
+            .None => return unauthorized(),
         }
         let now: u64 = unix_now()
         if rid == 1u32 {
-            let views: Vec<AccountCode> = std.sync.Shared.with_mutex<ApiState, Vec<AccountCode>>(state, |mut st: ApiState| -> Vec<AccountCode> {
-                let list: Vec<AccountCode> = []
-                for i in 0..st.accounts.len() {
-                    list.push(account_code_at(st.accounts[i].clone(), now))
-                }
-                list
-            })
+            let views: Vec<AccountCode> = []
+            for i in 0..accounts.len() {
+                views.push(account_code_at(accounts[i].clone(), now))
+            }
             return http.Response.json(200, AccountsResponse { accounts: views })
         }
         if rid == 2u32 {
             let raw_name: Option<str> = req.param(0u64)
             let name: str = raw_name ?? ""
-            let found: Option<AccountCode> = std.sync.Shared.with_mutex<ApiState, Option<AccountCode>>(state, |mut st: ApiState| -> Option<AccountCode> {
-                match find_account_index(st.accounts.clone(), name) {
-                    .Some(idx) => .Some(account_code_at(st.accounts[idx].clone(), now)),
-                    .None => .None,
-                }
-            })
-            if found is .Some(view) {
-                return http.Response.json(200, view)
+            match find_account_index(accounts.clone(), name) {
+                .Some(idx) => {
+                    let view: AccountCode = account_code_at(accounts[idx].clone(), now)
+                    return http.Response.json(200, view)
+                },
+                .None => return json_error(404, "account not found"),
             }
-            return json_error(404, "account not found")
         }
         if rid == 3u32 {
             let body: ImportRequest = try {
@@ -200,30 +195,21 @@ pub layer ApiLayer(move data_dir: str, move key: str, move accounts: Vec<Account
             } else {
                 return json_error(400, "provide either uri or secret")
             }
-            let outcome: (u16, Option<str>) = std.sync.Shared.with_mutex<ApiState, (u16, Option<str>)>(state, |mut st: ApiState| -> (u16, Option<str>) {
-                let next: Vec<Account> = st.accounts.clone()
-                for i in 0..created.len() {
-                    let account: Account = created[i].clone()
-                    let existing: Option<u64> = find_account_index(next.clone(), account.name.clone())
-                    if existing is .Some(idx) {
-                        if !body.force {
-                            return (409u16, .Some("account '${account.name}' already exists (set force=true to replace)".clone()))
-                        }
-                        next[idx] = account.clone()
-                    } else {
-                        next.push(account.clone())
+            let next: Vec<Account> = accounts.clone()
+            for i in 0..created.len() {
+                let account: Account = created[i].clone()
+                let existing: Option<u64> = find_account_index(next.clone(), account.name.clone())
+                if existing is .Some(idx) {
+                    if !body.force {
+                        return json_error(409, "account '${account.name}' already exists (set force=true to replace)")
                     }
+                    next[idx] = account.clone()
+                } else {
+                    next.push(account.clone())
                 }
-                let err: Option<str> = save_accounts_check(st.data_dir.clone(), st.key.clone(), next.clone())
-                if err is .Some(message) {
-                    return (500u16, .Some(message))
-                }
-                st.accounts = next
-                (201u16, .None)
-            })
-            let (status, err_msg): (u16, Option<str>) = outcome
-            if err_msg is .Some(message) {
-                return json_error(status, message)
+            }
+            if save_accounts_check(store_dir.clone(), key.clone(), next) is .Some(message) {
+                return json_error(500, message)
             }
             let views: Vec<AccountCode> = []
             for i in 0..created.len() {
@@ -235,28 +221,17 @@ pub layer ApiLayer(move data_dir: str, move key: str, move accounts: Vec<Account
         if rid == 4u32 {
             let raw_name: Option<str> = req.param(0u64)
             let name: str = raw_name ?? ""
-            let result: Option<str> = std.sync.Shared.with_mutex<ApiState, Option<str>>(state, |mut st: ApiState| -> Option<str> {
-                match find_account_index(st.accounts.clone(), name) {
-                    .None => .Some("account not found".clone()),
-                    .Some(idx) => {
-                        let next: Vec<Account> = []
-                        for i in 0..st.accounts.len() {
-                            if i != idx {
-                                next.push(st.accounts[i].clone())
-                            }
-                        }
-                        let err: Option<str> = save_accounts_check(st.data_dir.clone(), st.key.clone(), next.clone())
-                        if err is .None {
-                            st.accounts = next
-                        }
-                        err
-                    },
+            let idx: u64 = match find_account_index(accounts.clone(), name) {
+                .Some(i) => i,
+                .None => return json_error(404, "account not found"),
+            }
+            let next: Vec<Account> = []
+            for i in 0..accounts.len() {
+                if i != idx {
+                    next.push(accounts[i].clone())
                 }
-            })
-            if result is .Some(message) {
-                if message == "account not found" {
-                    return json_error(404, message)
-                }
+            }
+            if save_accounts_check(store_dir.clone(), key.clone(), next) is .Some(message) {
                 return json_error(500, message)
             }
             return http.Response.json(200, MessageResponse { ok: true, message: "deleted" })
@@ -267,12 +242,10 @@ pub layer ApiLayer(move data_dir: str, move key: str, move accounts: Vec<Account
             } catch {
                 http.Answered { answer } => return answer,
             }
-            let valid: bool = std.sync.Shared.with_mutex<ApiState, bool>(state, |mut st: ApiState| -> bool {
-                match find_account_index(st.accounts.clone(), body.name.clone()) {
-                    .Some(idx) => verify_code_at(st.accounts[idx].clone(), body.code.clone(), now),
-                    .None => false,
-                }
-            })
+            let valid: bool = match find_account_index(accounts.clone(), body.name.clone()) {
+                .Some(idx) => verify_code_at(accounts[idx].clone(), body.code.clone(), now),
+                .None => false,
+            }
             return http.Response.json(200, VerifyResponse { valid, name: body.name })
         }
         if rid == 6u32 {
@@ -286,30 +259,21 @@ pub layer ApiLayer(move data_dir: str, move key: str, move accounts: Vec<Account
             }
             let query_str: str = std.bytes.to_str(req.query()) ?? ""
             let force: bool = query_str.contains("force=1") || query_str.contains("force=true")
-            let outcome: (u16, Option<str>) = std.sync.Shared.with_mutex<ApiState, (u16, Option<str>)>(state, |mut st: ApiState| -> (u16, Option<str>) {
-                let next: Vec<Account> = st.accounts.clone()
-                for i in 0..created.len() {
-                    let account: Account = created[i].clone()
-                    let existing: Option<u64> = find_account_index(next.clone(), account.name.clone())
-                    if existing is .Some(idx) {
-                        if !force {
-                            return (409u16, .Some("account '${account.name}' already exists (set force=1 to replace)".clone()))
-                        }
-                        next[idx] = account.clone()
-                    } else {
-                        next.push(account.clone())
+            let next: Vec<Account> = accounts.clone()
+            for i in 0..created.len() {
+                let account: Account = created[i].clone()
+                let existing: Option<u64> = find_account_index(next.clone(), account.name.clone())
+                if existing is .Some(idx) {
+                    if !force {
+                        return json_error(409, "account '${account.name}' already exists (set force=1 to replace)")
                     }
+                    next[idx] = account.clone()
+                } else {
+                    next.push(account.clone())
                 }
-                let err: Option<str> = save_accounts_check(st.data_dir.clone(), st.key.clone(), next.clone())
-                if err is .Some(message) {
-                    return (500u16, .Some(message))
-                }
-                st.accounts = next
-                (201u16, .None)
-            })
-            let (status, err_msg): (u16, Option<str>) = outcome
-            if err_msg is .Some(message) {
-                return json_error(status, message)
+            }
+            if save_accounts_check(store_dir.clone(), key.clone(), next) is .Some(message) {
+                return json_error(500, message)
             }
             let views: Vec<AccountCode> = []
             for i in 0..created.len() {
